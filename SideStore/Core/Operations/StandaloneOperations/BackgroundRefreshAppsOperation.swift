@@ -65,7 +65,11 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
         }
 
         if UserDefaults.standard.enableEMPforWireguard {
-            try await startEMProxy()
+            do {
+                try await startEMProxy()
+            } catch {
+                debugLog("[BackgroundRefreshAppsOperation] EMProxy failed to start: \(error)")
+            }
         }
         
         defer {

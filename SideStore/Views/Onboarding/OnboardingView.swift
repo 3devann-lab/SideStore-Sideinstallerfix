@@ -35,7 +35,7 @@ struct OnboardingView: View {
                     PairingFileStep(onNext: { currentStep += 1 })
                         .tag(1)
 
-                    LocalDevVPNStep(onNext: { currentStep += 1 })
+                    WireGuardStep(onNext: { currentStep += 1 })
                         .tag(2)
 
                     AppleIDStep(onNext: { currentStep += 1 })
@@ -323,38 +323,25 @@ private struct PairingFileStep: View {
     }
 }
 
-private struct LocalDevVPNStep: View {
+private struct WireGuardStep: View {
     let onNext: () -> Void
     @State private var isConnected = false
+    @State private var tunnelIsUp = false
     @State private var errorMessage: String? = nil
+    @State private var configURL: URL? = nil
 
-    private let vpnSchemeURL = URL(string: "localdevvpn://")!
-    private let vpnConnectURL = URL(string: "localdevvpn://enable?scheme=sidestore")!
-    private let appStoreURL = URL(string: "https://apps.apple.com/app/localdevvpn/id6755608044")!
-
-    private var isInstalled: Bool {
-        UIApplication.shared.canOpenURL(vpnSchemeURL)
-    }
+    private let appStoreURL = URL(string: "https://apps.apple.com/app/wireguard/id1441195209")!
 
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
 
             ZStack(alignment: .bottomTrailing) {
-                if let uiImage = UIImage(named: "LocalDevVPN") {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 88, height: 88)
-                        .cornerRadius(20)
-                        .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 4)
-                } else {
-                    Image(systemName: "network")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 80, height: 80)
-                        .foregroundColor(.accentColor)
-                }
+                Image(systemName: "lock.shield")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 80, height: 80)
+                    .foregroundColor(.accentColor)
 
                 if isConnected {
                     Image(systemName: "checkmark.circle.fill")
@@ -372,10 +359,10 @@ private struct LocalDevVPNStep: View {
             .animation(.easeInOut, value: isConnected)
 
             VStack(spacing: 8) {
-                Text(NSLocalizedString("LocalDevVPN", comment: ""))
+                Text(NSLocalizedString("WireGuard", comment: ""))
                     .font(.system(size: 28, weight: .bold))
 
-                Text(NSLocalizedString("SideStore communicates with on-device services over a local loopback VPN. Enable LocalDevVPN before verifying.", comment: ""))
+                Text(NSLocalizedString("SideStore reaches on-device services through a loopback VPN. Get WireGuard, import SideStore.conf into it, then turn the SideStore tunnel on.", comment: ""))
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -386,7 +373,7 @@ private struct LocalDevVPNStep: View {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundColor(.green)
-                    Text(NSLocalizedString("LocalDevVPN is connected.", comment: ""))
+                    Text(NSLocalizedString("WireGuard loopback is working.", comment: ""))
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
@@ -395,6 +382,34 @@ private struct LocalDevVPNStep: View {
 
             VStack(spacing: 12) {
                 if !isConnected {
+                    HStack(spacing: 12) {
+                        SwiftUI.Button(action: { UIApplication.shared.open(appStoreURL) }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.down.app")
+                                Text(NSLocalizedString("Get WireGuard", comment: ""))
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.accentColor)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(.ultraThinMaterial)
+                            .cornerRadius(12)
+                        }
+
+                        SwiftUI.Button(action: shareConfig) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "square.and.arrow.up")
+                                Text(NSLocalizedString("Share Config", comment: ""))
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.accentColor)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(.ultraThinMaterial)
+                            .cornerRadius(12)
+                        }
+                    }
+
                     SwiftUI.Button(action: verifyVPN) {
                         HStack(spacing: 8) {
                             Image(systemName: "bolt.horizontal.fill")
@@ -410,29 +425,14 @@ private struct LocalDevVPNStep: View {
                 }
 
                 if let errorMessage {
-                    VStack(spacing: 8) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundColor(.orange)
-                            Text(errorMessage)
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        }
-                        .multilineTextAlignment(.center)
-
-                        if !isInstalled {
-                            SwiftUI.Button(action: {
-                                UIApplication.shared.open(appStoreURL)
-                            }) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.down.app")
-                                    Text(NSLocalizedString("Get LocalDevVPN on App Store", comment: ""))
-                                }
-                                .font(.subheadline.weight(.medium))
-                                .foregroundColor(.accentColor)
-                            }
-                        }
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(.orange)
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
                     }
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                 }
             }
@@ -463,10 +463,20 @@ private struct LocalDevVPNStep: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 16)
         }
+        .sheet(isPresented: Binding<Bool>(
+            get: { configURL != nil },
+            set: { if !$0 { configURL = nil } }
+        )) {
+            if let configURL {
+                ActivityViewController(activityItems: [configURL])
+            }
+        }
         .onAppear {
+            ensureEMProxy()
             checkStatus()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            ensureEMProxy()
             checkStatus()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 checkStatus()
@@ -477,50 +487,49 @@ private struct LocalDevVPNStep: View {
         }
     }
 
+    private func ensureEMProxy() {
+        UserDefaults.standard.enableEMPforWireguard = true
+        Task.detached {
+            do {
+                try await startEMProxy()
+            } catch {
+                debugLog("[Onboarding] EMProxy failed to start: \(error)")
+            }
+        }
+    }
+
+    private func shareConfig() {
+        guard let url = Bundle.main.url(forResource: "SideStore", withExtension: "conf") else {
+            errorMessage = NSLocalizedString("SideStore.conf is missing from the app bundle.", comment: "")
+            return
+        }
+        errorMessage = nil
+        configURL = url
+    }
+
     private func checkStatus() {
         let interfaces = Minimuxer.shared.network.activeInterfaces
-        let hasVpnTunnel = interfaces.contains { info in
+        tunnelIsUp = interfaces.contains { info in
             info.name.lowercased().hasPrefix("utun") && info.ip.hasPrefix("10.7.")
         }
 
-        if hasVpnTunnel {
-            isConnected = true
-            errorMessage = nil
-            return
-        }
-
-        let targetIp = ConnectionConfig.shared.tunnelPeerIp ?? "10.7.0.1"
+        let targetIp = ConnectionConfig.shared.tunnelPeerIp ?? AppConstants.Connection.defaultOverrideIP
         if !targetIp.isEmpty, Minimuxer.shared.core.testDeviceConnection(ifaddr: targetIp, timeout: 200) {
             isConnected = true
             errorMessage = nil
         } else {
             isConnected = false
-            if isInstalled, errorMessage == NSLocalizedString("LocalDevVPN is not installed on this device.", comment: "") {
-                errorMessage = nil
-            }
         }
     }
 
     private func verifyVPN() {
         checkStatus()
-        if isConnected {
-            errorMessage = nil
-            return
-        }
+        guard !isConnected else { return }
 
-        if isInstalled {
-            errorMessage = nil
-            UIApplication.shared.open(vpnConnectURL, options: [:]) { success in
-                if !success {
-                    errorMessage = NSLocalizedString("LocalDevVPN is not installed on this device.", comment: "")
-                }
-            }
+        if tunnelIsUp {
+            errorMessage = NSLocalizedString("WireGuard is on, but nothing answers it. Close SideInstaller or any other app using the WireGuard port, then reopen SideStore.", comment: "")
         } else {
-            UIApplication.shared.open(vpnConnectURL, options: [:]) { success in
-                if !success {
-                    errorMessage = NSLocalizedString("LocalDevVPN is not installed on this device.", comment: "")
-                }
-            }
+            errorMessage = NSLocalizedString("The SideStore tunnel isn't on. Import SideStore.conf into WireGuard and turn it on, then try again.", comment: "")
         }
     }
 }

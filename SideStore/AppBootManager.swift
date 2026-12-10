@@ -36,7 +36,11 @@ public final class AppBootManager {
         
         if UserDefaults.standard.enableEMPforWireguard {
             debugLog("[AppBootManager] Starting EMProxy before minimuxer...")
-            try await startEMProxy()
+            do {
+                try await startEMProxy()
+            } catch {
+                debugLog("[AppBootManager] EMProxy failed to start, continuing without it: \(error)")
+            }
         }
 
         let preferred = PairingFileManager.shared.preferredProtocol
