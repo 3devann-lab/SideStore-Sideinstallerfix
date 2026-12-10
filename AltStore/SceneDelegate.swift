@@ -37,6 +37,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         // As a result, DatabaseManager might not be started yet, so just return if it isn't
         // (since all these methods are called separately during app startup).
         guard DatabaseManager.shared.isStarted else { return }
+
+        if UserDefaults.standard.enableEMPforWireguard {
+            Task.detached {
+                try? await startEMProxy()
+            }
+        }
         
         Task {
             await AppManager.shared.reconcileInstalledApps()

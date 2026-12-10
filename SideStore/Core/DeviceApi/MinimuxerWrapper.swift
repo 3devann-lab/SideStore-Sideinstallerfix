@@ -220,13 +220,20 @@ public func ensureMinimuxerReady() async throws {
 }
 
 extension MinimuxerError {
+    static func wireGuardReason(_ reason: String) -> String {
+        if reason.contains("no ipsec/IKEv2 interface") {
+            return "On iOS 26.4 and later the device refuses lockdown pairing files over WireGuard. Import a remote pairing (RPPairing) file made with idevice_pair or iloader."
+        }
+        return reason.replacingOccurrences(of: "LocalDevVPN is not connected", with: "the SideStore tunnel in WireGuard is not on")
+    }
+
     var asOperationError: OperationError {
         switch self {
         case .noDevice(let reason):             return .noDevice(reason: reason)
         case .noConnection(let reason):         return .noConnection(reason: reason)
         case .notReachable(let reason):         return .notReachable(reason: reason)
-        case .noVPN(let reason):                return .noVPN(reason: reason)
-        case .invalidVPN(let reason):           return .invalidVPN(reason: reason)
+        case .noVPN(let reason):                return .noVPN(reason: Self.wireGuardReason(reason))
+        case .invalidVPN(let reason):           return .invalidVPN(reason: Self.wireGuardReason(reason))
         case .invalidPairing(_, let reason):    return .invalidPairingFile(reason: reason)
         case .notStarted(let reason):           return .minimuxerNotStarted(reason: reason)
         case .pairingNotLoaded(let reason):            return .pairingNotComplete(reason: reason)

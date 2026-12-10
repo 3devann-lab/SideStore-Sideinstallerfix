@@ -122,6 +122,65 @@ public extension UserDefaults
         get { self.bool(forKey: #function) }
         set { self.set(newValue, forKey: #function) }
     }
+    @objc var wireGuardMigrationVersion: Int {
+        get { self.integer(forKey: #function) }
+        set { self.set(newValue, forKey: #function) }
+    }
+
+    func migrateToWireGuardAndMacAnisette() {
+        let currentVersion = 1
+        guard self.wireGuardMigrationVersion < currentVersion else { return }
+        defer { self.wireGuardMigrationVersion = currentVersion }
+
+        self.enableEMPforWireguard = true
+
+        var needsFreshADI = false
+        if self.useOnDeviceAnisette {
+            self.useOnDeviceAnisette = false
+            needsFreshADI = true
+        }
+        self.disableAnisetteRotation = true
+
+        let pickedHost = URL(string: self.menuAnisetteURL)?.host?.lowercased() ?? ""
+        if !AppConstants.Anisette.Servers.macADIHosts.contains(pickedHost) {
+            self.menuAnisetteURL = AppConstants.Anisette.Servers.defaultServerURL
+            needsFreshADI = true
+        }
+
+        if !Self.isAcceptedClientInfo(self.customAnisetteClientInfo) {
+            self.customAnisetteClientInfo = nil
+            self.customAnisetteUserAgent = nil
+            needsFreshADI = true
+        }
+
+        if let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            let configURL = library.appendingPathComponent("anisette-config.json")
+            if let data = try? Data(contentsOf: configURL),
+               var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               !Self.isAcceptedClientInfo(json["clientInfo"] as? String) {
+                json["clientInfo"] = AppConstants.Anisette.defaultClientInfo
+                json["userAgent"] = AppConstants.Anisette.defaultUserAgent
+                if let updated = try? JSONSerialization.data(withJSONObject: json, options: .prettyPrinted) {
+                    try? updated.write(to: configURL, options: .atomic)
+                }
+                needsFreshADI = true
+            }
+        }
+
+        if needsFreshADI {
+            Keychain.shared.adiPb = nil
+        }
+    }
+
+    static func isAcceptedClientInfo(_ saved: String?) -> Bool {
+        guard let saved, !saved.isEmpty else { return true }
+        guard let marker = saved.range(of: "<Mac OS X;") else { return false }
+        let version = saved[marker.upperBound...].prefix { $0 != ";" && $0 != ">" }
+        let parts = version.split(separator: ".").map { Int($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+        let major = parts.first ?? 0
+        let minor = parts.count > 1 ? parts[1] : 0
+        return (major, minor) >= (10, 13)
+    }
     @objc var minimuxerGatewayBackend: String {
         get { self.string(forKey: #function) ?? GatewayBackend.idevice.rawValue }
         set { self.set(newValue, forKey: #function) }
@@ -551,12 +610,12 @@ public extension UserDefaults
             #keyPath(UserDefaults.menuAnisetteList): AppConstants.Anisette.Servers.defaultSource,
             #keyPath(UserDefaults.menuAnisetteURL): AppConstants.Anisette.Servers.defaultServerURL,
             #keyPath(UserDefaults.isAnisetteOfflineMode): false,
-            #keyPath(UserDefaults.disableAnisetteRotation): false,
-            #keyPath(UserDefaults.useOnDeviceAnisette): true,
+            #keyPath(UserDefaults.disableAnisetteRotation): true,
+            #keyPath(UserDefaults.useOnDeviceAnisette): false,
             #keyPath(UserDefaults.useLocalVPN): true,
             #keyPath(UserDefaults.acceptIPv6ConnectionConfig): false,
             #keyPath(UserDefaults.isAutoRetryRemotePairingPortEnabled): true,
-            #keyPath(UserDefaults.enableEMPforWireguard): false,
+            #keyPath(UserDefaults.enableEMPforWireguard): true,
             #keyPath(UserDefaults.skipNonCopyableBackupFiles): true,
             
             #keyPath(UserDefaults.responseCachingDisabled): false,
@@ -595,6 +654,7 @@ public extension UserDefaults
         UserDefaults.standard.isDebugModeEnabled = true
         
         UserDefaults.standard.register(defaults: defaults)
+        UserDefaults.standard.migrateToWireGuardAndMacAnisette()
         
         // MDC is unsupported and spareRestore is patched
         if !isMacDirtyCowSupported && ProcessInfo().sparseRestorePatched

@@ -142,7 +142,8 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
         }
     }
     
-    private func signIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
+    private func signIn(appleID rawAppleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
+        let appleID = rawAppleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.appleIDEmailAddress = appleID
         
         let anisetteData = try await self.getAnisetteData()
