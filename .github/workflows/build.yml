@@ -1,21 +1,19 @@
-name: SideStore build (Intel Mac)
+name: SideStore build
 
 on:
   push:
-    branches:
-      - 'claude/**'
-      - develop
-      - main
-  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
-  group: intel-build-${{ github.ref }}
+  group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build SideStore on Intel macOS
+    name: Build SideStore
     runs-on: macos-26-intel
 
     steps:
@@ -42,7 +40,7 @@ jobs:
         run: |
           MARKETING_VERSION=$(python3 scripts/ci/workflow.py get-marketing-version)
           SHORT_COMMIT=$(git rev-parse --short HEAD)
-          NORMALIZED_VERSION="${MARKETING_VERSION}-intel+${SHORT_COMMIT}"
+          NORMALIZED_VERSION="${MARKETING_VERSION}+${SHORT_COMMIT}"
           python3 scripts/ci/workflow.py set-marketing-version "$NORMALIZED_VERSION"
           echo "MARKETING_VERSION=$NORMALIZED_VERSION" | tee -a $GITHUB_ENV
 
