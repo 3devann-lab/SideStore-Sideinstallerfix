@@ -16,6 +16,7 @@ final class AuthenticationViewController: UIViewController
     var completionHandler: (((ALTAccount, ALTAppleAPISession, String)?) -> Void)?
     
     private weak var toastView: ToastView?
+    private let statusLabel = UILabel()
     
     @IBOutlet private var appleIDTextField: UITextField!
     @IBOutlet private var passwordTextField: UITextField!
@@ -92,6 +93,9 @@ final class AuthenticationViewController: UIViewController
         NotificationCenter.default.addObserver(self, selector: #selector(AuthenticationViewController.textFieldDidChangeText(_:)), name: UITextField.textDidChangeNotification, object: self.appleIDTextField)
         NotificationCenter.default.addObserver(self, selector: #selector(AuthenticationViewController.textFieldDidChangeText(_:)), name: UITextField.textDidChangeNotification, object: self.passwordTextField)
         
+        self.setUpStatusLabel()
+        NotificationCenter.default.addObserver(self, selector: #selector(AuthenticationViewController.signInProgressDidChange(_:)), name: .signInProgressDidChange, object: nil)
+
         self.update()
     }
     
@@ -101,6 +105,7 @@ final class AuthenticationViewController: UIViewController
         
         self.signInButton.isIndicatingActivity = false
         self.toastView?.dismiss()
+        self.setStatus(nil)
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -129,6 +134,42 @@ final class AuthenticationViewController: UIViewController
 
 private extension AuthenticationViewController
 {
+    func setUpStatusLabel()
+    {
+        self.statusLabel.numberOfLines = 0
+        self.statusLabel.textAlignment = .center
+        self.statusLabel.font = .preferredFont(forTextStyle: .footnote)
+        self.statusLabel.adjustsFontForContentSizeCategory = true
+        self.statusLabel.textColor = UIColor.white.withAlphaComponent(0.8)
+        self.statusLabel.isHidden = true
+
+        var child: UIView = self.signInButton
+        while let parent = child.superview, (parent as? UIStackView)?.axis != .vertical, parent !== self.view
+        {
+            child = parent
+        }
+
+        if let stackView = child.superview as? UIStackView, let index = stackView.arrangedSubviews.firstIndex(of: child)
+        {
+            stackView.insertArrangedSubview(self.statusLabel, at: index + 1)
+        }
+        else
+        {
+            self.contentStackView.addArrangedSubview(self.statusLabel)
+        }
+    }
+
+    @objc func signInProgressDidChange(_ notification: Notification)
+    {
+        self.setStatus(notification.userInfo?[SignInProgress.textKey] as? String)
+    }
+
+    func setStatus(_ text: String?)
+    {
+        self.statusLabel.text = text
+        self.statusLabel.isHidden = (text == nil)
+    }
+
     func update()
     {
         if let _ = self.validate()
@@ -164,6 +205,7 @@ private extension AuthenticationViewController
         self.passwordTextField.resignFirstResponder()
         
         self.signInButton.isIndicatingActivity = true
+        self.setStatus(NSLocalizedString("Starting sign-in…", comment: ""))
         
         self.authenticationHandler?(emailAddress, password) { (result) in
             switch result

@@ -62,10 +62,6 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
         """)
     }
 
-    private func getAnisetteData() async throws -> ALTAnisetteData {
-        try await AnisetteProvider.fetch(handler: self.anisetteServerHandler)
-    }
-    
     // Main Pipeline Execution
     override func execute(parentProgress: Progress?) async throws -> SignInResult {
         let startTime = CFAbsoluteTimeGetCurrent()
@@ -145,31 +141,101 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
     private func signIn(appleID rawAppleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
         let appleID = rawAppleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.appleIDEmailAddress = appleID
-        
-        let anisetteData = try await self.getAnisetteData()
         let handler = self.signInHandler
-        
-        let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
 
-        let (account, session) = try await AuthManager.shared.signIn(
-            appleID: appleID,
-            password: password,
-            anisetteData: anisetteData,
-            xcodeVersion: xcodeVersion,
-            accountRepairHandler: { url, message in
-                await handler.accountRepair(url: url, message: message)
-            },
-            verificationHandler: { request in
-                try await handler.verificationCode(for: request)
+        var overrideServers: [URL]?
+        var attempt = 1
+        while true {
+            if self.isCancelled { throw OperationError.cancelled }
+            var step = SignInProgress.Step.anisette
+            do {
+                SignInProgress.report(.anisette, detail: self.anisetteSourceDescription(overrideServers), attempt: attempt)
+                let anisetteData = try await AnisetteProvider.fetch(handler: self.anisetteServerHandler, overrideServers: overrideServers)
+                let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
+
+                step = .apple
+                SignInProgress.report(.apple, detail: appleID, attempt: attempt)
+                let (account, session) = try await AuthManager.shared.signIn(
+                    appleID: appleID,
+                    password: password,
+                    anisetteData: anisetteData,
+                    xcodeVersion: xcodeVersion,
+                    accountRepairHandler: { url, message in
+                        await handler.accountRepair(url: url, message: message)
+                    },
+                    verificationHandler: { request in
+                        try await handler.verificationCode(for: request)
+                    }
+                )
+
+                AuthManager.shared.adsid = session.dsid
+                AuthManager.shared.xcodeToken = session.authToken
+                AuthManager.shared.currentAppleID = appleID
+                AuthManager.shared.password = password
+
+                return (account, session)
+            } catch {
+                guard attempt < SignInProgress.maxAttempts,
+                      !self.isCancelled,
+                      let reason = SignInRetryPolicy.retryReason(for: error)
+                else {
+                    SignInProgress.clear()
+                    throw error
+                }
+
+                self.debugLog("[SignInOperation] signIn attempt \(attempt) failed at \(step) (\(error)). Retrying...")
+                SideSign.AnisetteDataManager.shared.clearCache()
+
+                if SignInRetryPolicy.needsFreshIdentity(error) {
+                    self.debugLog("[SignInOperation] Clearing stored anisette identity before retrying.")
+                    AnisetteConfigManager.shared.anisetteAdiBlob = nil
+                }
+
+                if step == .anisette || SignInRetryPolicy.needsFreshIdentity(error) || error is DeveloperPortalError {
+                    let failed = overrideServers?.first?.absoluteString ?? UserDefaults.standard.menuAnisetteURL
+                    let fallback = AnisetteProvider.macFallbackServers(after: failed)
+                    overrideServers = fallback.isEmpty ? nil : fallback
+                }
+
+                attempt += 1
+                let delay = SignInRetryPolicy.delay(forAttempt: attempt - 1)
+                SignInProgress.reportRetry(step, reason: reason, nextAttempt: attempt, delay: delay)
+                try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
             }
-        )
-        
-        AuthManager.shared.adsid = session.dsid
-        AuthManager.shared.xcodeToken = session.authToken
-        AuthManager.shared.currentAppleID = appleID
-        AuthManager.shared.password = password
-        
-        return (account, session)
+        }
+    }
+
+    private func anisetteSourceDescription(_ overrideServers: [URL]?) -> String {
+        if UserDefaults.standard.useOnDeviceAnisette {
+            return NSLocalizedString("on-device", comment: "")
+        }
+        if let host = overrideServers?.first?.host {
+            return host
+        }
+        return URL(string: UserDefaults.standard.menuAnisetteURL)?.host ?? ""
+    }
+
+    private func withRetries<T>(_ step: SignInProgress.Step, _ body: () async throws -> T) async throws -> T {
+        var attempt = 1
+        while true {
+            if self.isCancelled { throw OperationError.cancelled }
+            SignInProgress.report(step, attempt: attempt)
+            do {
+                return try await body()
+            } catch {
+                guard attempt < SignInProgress.maxAttempts,
+                      !self.isCancelled,
+                      let reason = SignInRetryPolicy.retryReason(for: error)
+                else {
+                    throw error
+                }
+                self.debugLog("[SignInOperation] \(step) attempt \(attempt) failed (\(error)). Retrying...")
+                attempt += 1
+                let delay = SignInRetryPolicy.delay(forAttempt: attempt - 1)
+                SignInProgress.reportRetry(step, reason: reason, nextAttempt: attempt, delay: delay)
+                try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+            }
+        }
     }
 
 
@@ -183,6 +249,7 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
         // 1. Resolve Certificate (Custom vs Developer Portal)
         self.verboseLog("[SignInOperation] Resolving signing certificate...")
         let resolvedCertificate: ALTCertificate?
+        SignInProgress.report(.certificate)
         if let certificate = try await self.certificateFlow.resolveCertificate(for: team) {
             self.debugLog("[SignInOperation] Resolved signing certificate (serial: \(certificate.serialNumber)).")
             resolvedCertificate = certificate
@@ -195,6 +262,7 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
         // 2. Register Current Device
         if !self.skipDeviceRegistration {
             self.verboseLog("[SignInOperation] Registering current device...")
+            SignInProgress.report(.device)
             if let device = try await self.deviceRegistrationFlow.registerCurrentDevice(for: team) {
                 self.debugLog("[SignInOperation] Registered current device UDID: \(device.identifier).")
                 reportProgress(stepWeight * 3)
@@ -212,6 +280,7 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
     }
     
     private func finalizeAuthentication(result: Result<SignInResult, Error>) async throws {
+        SignInProgress.clear()
         self.verboseLog("[SignInOperation] finalizeAuthentication: Starting cleanup...")
         
         switch result {
@@ -329,7 +398,9 @@ private extension SignInOperation {
 
     private func fetchTeam(for account: ALTAccount, session: ALTAppleAPISession) async throws -> ALTTeam {
         self.verboseLog("[SignInOperation] fetchTeam: Requesting teams from Apple...")
-        let teams = try await DeveloperPortalProxy.shared.fetchTeams(for: account)
+        let teams = try await self.withRetries(.teams) {
+            try await DeveloperPortalProxy.shared.fetchTeams(for: account)
+        }
         
         guard !teams.isEmpty else {
             throw DeveloperPortalError.noTeams

@@ -96,11 +96,11 @@ public enum AppConstants {
         public enum Servers {
             public static let defaultSource        = "https://servers.sidestore.io/servers.json"
             public static let defaultServerURL     = "https://new.ani.sidestore.io"
-            public static let macADIHosts: Set<String> = [
+            public static let macADIOrder: [String] = [
                 "new.ani.sidestore.io", "mac-ani.jkcoxson.com", "ani.iloader.app",
-                "ani3.stikstore.app", "ani.jkcoxson.com", "ani2.stikstore.app",
-                "anisette.lillq.me"
+                "ani3.stikstore.app", "ani.jkcoxson.com", "ani2.stikstore.app"
             ]
+            public static let macADIHosts: Set<String> = Set(macADIOrder + ["anisette.lillq.me"])
             public static let connectivityCheckURL = URL(string: "https://www.apple.com/library/test/success.html")!
         }
 
