@@ -384,7 +384,7 @@ struct IPAEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button(NSLocalizedString("Save", comment: "")) {
+                SwiftUI.Button(NSLocalizedString("Save", comment: "")) {
                     Task { await model.save() }
                 }
                 .disabled(!model.hasChanges || model.isSaving || model.isLoading)
@@ -401,7 +401,7 @@ struct IPAEditorView: View {
         }
         .alert(NSLocalizedString("Couldn't Save IPA", comment: ""),
                isPresented: Binding(get: { model.saveError != nil }, set: { if !$0 { model.saveError = nil } })) {
-            Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
+            SwiftUI.Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
         } message: {
             Text(model.saveError ?? "")
         }
@@ -477,7 +477,7 @@ struct IPAEditorView: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            Button { showIconPicker = true } label: {
+            SwiftUI.Button { showIconPicker = true } label: {
                 ZStack(alignment: .bottomTrailing) {
                     Group {
                         if let image = model.newIcon ?? model.icon {
@@ -524,12 +524,12 @@ struct IPAEditorView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(.green)
             HStack(spacing: 12) {
-                Button { FileOps.install(url) } label: {
+                SwiftUI.Button { FileOps.install(url) } label: {
                     Label(NSLocalizedString("Install", comment: ""), systemImage: "arrow.down.app")
                         .frame(maxWidth: .infinity)
                 }
                 .glassButton(prominent: true)
-                Button { UIGlass.share([url]) } label: {
+                SwiftUI.Button { UIGlass.share([url]) } label: {
                     Label(NSLocalizedString("Share", comment: ""), systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity)
                 }

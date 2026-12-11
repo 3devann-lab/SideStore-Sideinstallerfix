@@ -10,33 +10,11 @@ import UniformTypeIdentifiers
 
 struct FilesRootView: View {
     var body: some View {
-        NavigationView {
-            FolderView(url: FileOps.documents, title: NSLocalizedString("Files", comment: ""))
-        }
-        .navigationViewStyle(.stack)
-    }
-}
-
-struct FolderView: View {
-    let title: String
-    @StateObject private var model: FolderModel
-
-    @State private var searchText = ""
-    @State private var showImporter = false
-    @State private var previewURL: URL?
-    @State private var pendingDelete: FileEntry?
-
-    init(url: URL, title: String? = nil) {
-        self.title = title ?? url.lastPathComponent
-        _model = StateObject(wrappedValue: FolderModel(url: url))
+        dialogs(listing)
+            .onAppear { model.reload() }
     }
 
-    private var filtered: [FileEntry] {
-        guard !searchText.isEmpty else { return model.entries }
-        return model.entries.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
-    }
-
-    var body: some View {
+    private var listing: some View {
         ZStack {
             SideStoreBackground()
 
@@ -64,41 +42,55 @@ struct FolderView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) { addMenu }
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { model.importItems(urls) }
-        }
-        .sheet(item: Binding(get: { previewURL.map(PreviewItem.init) }, set: { previewURL = $0?.url })) { item in
-            QuickLookPreview(url: item.url).ignoresSafeArea()
-        }
-        .confirmationDialog(NSLocalizedString("Delete this item?", comment: ""),
-                            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-                            titleVisibility: .visible,
-                            presenting: pendingDelete) { entry in
-            Button(NSLocalizedString("Delete", comment: ""), role: .destructive) { model.delete(entry) }
-        } message: { entry in
-            Text(entry.name)
-        }
-        .alert(NSLocalizedString("Something went wrong", comment: ""),
-               isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
-            Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
-        } message: {
-            Text(model.errorMessage ?? "")
-        }
-        .onAppear { model.reload() }
+    }
+
+    private var previewBinding: Binding<PreviewItem?> {
+        Binding(get: { previewURL.map(PreviewItem.init) }, set: { previewURL = $0?.url })
+    }
+
+    private var deleteBinding: Binding<Bool> {
+        Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
+    }
+
+    private var errorBinding: Binding<Bool> {
+        Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })
+    }
+
+    private func dialogs<Content: View>(_ content: Content) -> some View {
+        let imported = content
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { model.importItems(urls) }
+            }
+            .sheet(item: previewBinding) { item in
+                QuickLookPreview(url: item.url).ignoresSafeArea()
+            }
+        let confirmed = imported
+            .confirmationDialog(NSLocalizedString("Delete this item?", comment: ""), isPresented: deleteBinding,
+                                titleVisibility: .visible, presenting: pendingDelete) { entry in
+                SwiftUI.Button(NSLocalizedString("Delete", comment: ""), role: .destructive) { model.delete(entry) }
+            } message: { entry in
+                Text(entry.name)
+            }
+        return confirmed
+            .alert(NSLocalizedString("Something went wrong", comment: ""), isPresented: errorBinding) {
+                SwiftUI.Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
+            } message: {
+                Text(model.errorMessage ?? "")
+            }
     }
 
     private var addMenu: some View {
         Menu {
-            Button { showImporter = true } label: {
+            SwiftUI.Button { showImporter = true } label: {
                 Label(NSLocalizedString("Import Files", comment: ""), systemImage: "square.and.arrow.down")
             }
-            Button {
+            SwiftUI.Button {
                 UIGlass.prompt(title: NSLocalizedString("New Folder", comment: ""), text: NSLocalizedString("New Folder", comment: ""),
                                action: NSLocalizedString("Create", comment: "")) { model.createFolder(named: $0) }
             } label: {
                 Label(NSLocalizedString("New Folder", comment: ""), systemImage: "folder.badge.plus")
             }
-            Button {
+            SwiftUI.Button {
                 UIGlass.prompt(title: NSLocalizedString("New Text File", comment: ""), text: "untitled.txt",
                                action: NSLocalizedString("Create", comment: "")) { model.createTextFile(named: $0) }
             } label: {
@@ -124,7 +116,7 @@ struct FolderView: View {
                 .font(.subheadline)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
-            Button { showImporter = true } label: {
+            SwiftUI.Button { showImporter = true } label: {
                 Label(NSLocalizedString("Import Files", comment: ""), systemImage: "square.and.arrow.down")
             }
             .glassButton(prominent: true)
@@ -157,11 +149,11 @@ struct FolderView: View {
                 .buttonStyle(.plain)
                 .contextMenu { menu(for: entry) }
         case .archive:
-            Button { model.unzip(entry) } label: { FileRow(entry: entry) }
+            SwiftUI.Button { model.unzip(entry) } label: { FileRow(entry: entry) }
                 .buttonStyle(.plain)
                 .contextMenu { menu(for: entry) }
         case .image, .other:
-            Button { previewURL = entry.url } label: { FileRow(entry: entry) }
+            SwiftUI.Button { previewURL = entry.url } label: { FileRow(entry: entry) }
                 .buttonStyle(.plain)
                 .contextMenu { menu(for: entry) }
         }
@@ -170,43 +162,43 @@ struct FolderView: View {
     @ViewBuilder
     private func menu(for entry: FileEntry) -> some View {
         if entry.kind == .ipa || entry.ext == "app" {
-            Button { FileOps.install(entry.url) } label: {
+            SwiftUI.Button { FileOps.install(entry.url) } label: {
                 Label(NSLocalizedString("Install", comment: ""), systemImage: "arrow.down.app")
             }
         }
         if entry.kind == .ipa || entry.kind == .archive {
-            Button { model.unzip(entry) } label: {
+            SwiftUI.Button { model.unzip(entry) } label: {
                 Label(NSLocalizedString("Extract", comment: ""), systemImage: "archivebox")
             }
         }
         if entry.kind == .folder && FileManager.default.fileExists(atPath: entry.url.appendingPathComponent("Payload").path) {
-            Button { model.compress(entry, asIPA: true) } label: {
+            SwiftUI.Button { model.compress(entry, asIPA: true) } label: {
                 Label(NSLocalizedString("Pack as IPA", comment: ""), systemImage: "shippingbox")
             }
         }
         if entry.kind != .archive && entry.kind != .ipa {
-            Button { model.compress(entry) } label: {
+            SwiftUI.Button { model.compress(entry) } label: {
                 Label(NSLocalizedString("Compress", comment: ""), systemImage: "doc.zipper")
             }
         }
         if !entry.isDirectory && entry.kind != .text && entry.kind != .plist {
-            Button { previewURL = entry.url } label: {
+            SwiftUI.Button { previewURL = entry.url } label: {
                 Label(NSLocalizedString("Quick Look", comment: ""), systemImage: "eye")
             }
         }
-        Button {
+        SwiftUI.Button {
             UIGlass.prompt(title: NSLocalizedString("Rename", comment: ""), text: entry.name,
                            action: NSLocalizedString("Rename", comment: "")) { model.rename(entry, to: $0) }
         } label: {
             Label(NSLocalizedString("Rename", comment: ""), systemImage: "pencil")
         }
-        Button { model.duplicate(entry) } label: {
+        SwiftUI.Button { model.duplicate(entry) } label: {
             Label(NSLocalizedString("Duplicate", comment: ""), systemImage: "plus.square.on.square")
         }
-        Button { UIGlass.share([entry.url]) } label: {
+        SwiftUI.Button { UIGlass.share([entry.url]) } label: {
             Label(NSLocalizedString("Share", comment: ""), systemImage: "square.and.arrow.up")
         }
-        Button(role: .destructive) { pendingDelete = entry } label: {
+        SwiftUI.Button(role: .destructive) { pendingDelete = entry } label: {
             Label(NSLocalizedString("Delete", comment: ""), systemImage: "trash")
         }
     }

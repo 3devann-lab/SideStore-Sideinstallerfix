@@ -175,7 +175,7 @@ struct SignInScreen: View {
     }
 
     private var signInButton: some View {
-        Button {
+        SwiftUI.Button {
             focus = nil
             model.submit()
         } label: {

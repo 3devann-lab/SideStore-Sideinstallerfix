@@ -251,7 +251,7 @@ struct HomeView: View {
 
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(model.items) { item in
-                            Button { open(item.action) } label: { tile(item) }
+                            SwiftUI.Button { open(item.action) } label: { tile(item) }
                                 .buttonStyle(.plain)
                         }
                     }
@@ -309,7 +309,7 @@ struct HomeView: View {
                 }
             }
             Spacer(minLength: 0)
-            Button {
+            SwiftUI.Button {
                 Task { await model.refresh() }
             } label: {
                 Image(systemName: "arrow.clockwise")
@@ -355,7 +355,7 @@ struct HomeView: View {
     }
 
     private func linkRow(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        SwiftUI.Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 18, weight: .semibold))

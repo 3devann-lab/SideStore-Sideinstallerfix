@@ -25,56 +25,74 @@ struct TextFileEditorView: View {
     }
 
     var body: some View {
-        Group {
-            if let loadError {
-                VStack(spacing: 12) {
-                    Image(systemName: "doc.questionmark")
-                        .font(.system(size: 44, weight: .light))
-                        .foregroundColor(.secondary)
-                    Text(loadError)
-                        .multilineTextAlignment(.center)
-                        .foregroundColor(.secondary)
-                }
-                .padding(32)
-            } else {
-                TextEditor(text: $text)
-                    .font(.system(.footnote, design: .monospaced))
-                    .disableAutocorrection(true)
-                    .autocapitalization(.none)
-                    .padding(.horizontal, 8)
+        editorWithChrome
+            .alert(NSLocalizedString("Couldn't Save", comment: ""), isPresented: saveErrorBinding) {
+                SwiftUI.Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
+            } message: {
+                Text(saveError ?? "")
             }
+            .onAppear(perform: load)
+    }
+
+    private var saveErrorBinding: Binding<Bool> {
+        Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
+    }
+
+    private var editorWithChrome: some View {
+        content
+            .navigationTitle(url.lastPathComponent)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbarContent }
+            .overlay(alignment: .top) { banner }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let loadError {
+            VStack(spacing: 12) {
+                Image(systemName: "doc.questionmark")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundColor(.secondary)
+                Text(loadError)
+                    .multilineTextAlignment(.center)
+                    .foregroundColor(.secondary)
+            }
+            .padding(32)
+        } else {
+            TextEditor(text: $text)
+                .font(.system(.footnote, design: .monospaced))
+                .disableAutocorrection(true)
+                .autocapitalization(.none)
+                .padding(.horizontal, 8)
         }
-        .navigationTitle(url.lastPathComponent)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                if plistFormat != nil {
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigationBarTrailing) {
+            HStack(spacing: 10) {
+                if let plistFormat {
                     Text(plistFormat == .binary ? "Binary plist" : "XML plist")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
-                Button(NSLocalizedString("Save", comment: "")) { save() }
+                SwiftUI.Button(NSLocalizedString("Save", comment: "")) { save() }
                     .disabled(loadError != nil || text == original)
             }
         }
-        .overlay(alignment: .top) {
-            if savedBanner {
-                Label(NSLocalizedString("Saved", comment: ""), systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassCard(cornerRadius: 20, tint: .green)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
+    }
+
+    @ViewBuilder
+    private var banner: some View {
+        if savedBanner {
+            Label(NSLocalizedString("Saved", comment: ""), systemImage: "checkmark.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassCard(cornerRadius: 20, tint: .green)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
         }
-        .alert(NSLocalizedString("Couldn't Save", comment: ""),
-               isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
-            Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
-        } message: {
-            Text(saveError ?? "")
-        }
-        .onAppear(perform: load)
     }
 
     private func load() {
