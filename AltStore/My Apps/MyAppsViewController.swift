@@ -508,6 +508,9 @@ private extension MyAppsViewController
             let currentDate = Date()
             let isExpired = currentDate > installedApp.expirationDate
             cell.bannerView.buttonLabel.isHidden = isExpired || installedApp.certificateStatus == .revoked
+            cell.expiryRing?.configure(refreshedDate: installedApp.refreshedDate,
+                                       expirationDate: installedApp.expirationDate,
+                                       isRevoked: installedApp.certificateStatus == .revoked)
             cell.bannerView.buttonLabel.text = NSLocalizedString("Expires in", comment: "")
             
             cell.bannerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)

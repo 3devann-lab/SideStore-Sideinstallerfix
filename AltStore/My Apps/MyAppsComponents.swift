@@ -12,6 +12,7 @@ final class InstalledAppCollectionViewCell: UICollectionViewCell
 {
     var bundleIdentifier: String?
     private(set) var deactivateBadge: UIView?
+    private(set) var expiryRing: ExpiryRingView?
     
     @IBOutlet var bannerView: AppBannerView!
     
@@ -49,11 +50,26 @@ final class InstalledAppCollectionViewCell: UICollectionViewCell
         ])
         
         self.deactivateBadge = deactivateBadge
+
+        let expiryRing = ExpiryRingView()
+        expiryRing.translatesAutoresizingMaskIntoConstraints = false
+        expiryRing.isHidden = true
+        self.insertSubview(expiryRing, belowSubview: deactivateBadge)
+
+        NSLayoutConstraint.activate([
+            expiryRing.leadingAnchor.constraint(equalTo: self.bannerView.iconImageView.leadingAnchor, constant: -5),
+            expiryRing.trailingAnchor.constraint(equalTo: self.bannerView.iconImageView.trailingAnchor, constant: 5),
+            expiryRing.topAnchor.constraint(equalTo: self.bannerView.iconImageView.topAnchor, constant: -5),
+            expiryRing.bottomAnchor.constraint(equalTo: self.bannerView.iconImageView.bottomAnchor, constant: 5)
+        ])
+
+        self.expiryRing = expiryRing
     }
     
     override func prepareForReuse() {
         super.prepareForReuse()
         self.bannerView?.button?.resetDisplayState()
+        self.expiryRing?.isHidden = true
     }
 }
 

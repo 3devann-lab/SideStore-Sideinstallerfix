@@ -280,7 +280,11 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
     }
     
     private func finalizeAuthentication(result: Result<SignInResult, Error>) async throws {
-        SignInProgress.clear()
+        if case .success = result {
+            SignInProgress.finish(success: true)
+        } else {
+            SignInProgress.finish(success: false)
+        }
         self.verboseLog("[SignInOperation] finalizeAuthentication: Starting cleanup...")
         
         switch result {

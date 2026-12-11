@@ -59,6 +59,7 @@ class AppBannerView: NibView
     var style: Style = .app
     
     private var originalTintColor: UIColor?
+    private var originalBackgroundEffect: UIVisualEffect?
     
     @IBOutlet var titleLabel: UILabel!
     @IBOutlet var subtitleLabel: UILabel!
@@ -98,6 +99,7 @@ class AppBannerView: NibView
         self.accessibilityElements = [self.accessibilityView, self.button].compactMap { $0 }
         
         self.betaBadgeView.isHidden = true
+        self.originalBackgroundEffect = self.backgroundEffectView.effect
         
         self.sourceIconImageView.style = .circular
         self.sourceIconImageView.isHidden = true
@@ -386,8 +388,20 @@ private extension AppBannerView
             
             self.button.style = .pill
             
-            self.backgroundEffectView.contentView.backgroundColor = UIColor(resource: .blurTint)
-            self.backgroundEffectView.backgroundColor = tintColor
+            if #available(iOS 26.0, tvOS 26.0, *)
+            {
+                let glass = UIGlassEffect()
+                glass.tintColor = tintColor?.withAlphaComponent(0.35)
+                glass.isInteractive = true
+                self.backgroundEffectView.effect = glass
+                self.backgroundEffectView.contentView.backgroundColor = nil
+                self.backgroundEffectView.backgroundColor = nil
+            }
+            else
+            {
+                self.backgroundEffectView.contentView.backgroundColor = UIColor(resource: .blurTint)
+                self.backgroundEffectView.backgroundColor = tintColor
+            }
             
         case .source:
             self.directionalLayoutMargins.trailing = 20
@@ -399,6 +413,7 @@ private extension AppBannerView
             
             self.button.style = .custom
             
+            self.backgroundEffectView.effect = self.originalBackgroundEffect
             self.backgroundEffectView.contentView.backgroundColor = tintColor?.adjustedForDisplay
             self.backgroundEffectView.backgroundColor = nil
             

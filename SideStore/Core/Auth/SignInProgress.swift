@@ -12,6 +12,11 @@ extension Notification.Name {
 
 enum SignInProgress {
     static let textKey = "text"
+    static let stepKey = "step"
+    static let detailKey = "detail"
+    static let attemptKey = "attempt"
+    static let retryKey = "retry"
+    static let doneKey = "done"
     static let maxAttempts = 5
 
     enum Step: Int, CaseIterable {
@@ -40,24 +45,32 @@ enum SignInProgress {
         if attempt > 1 {
             text += "\n" + String(format: NSLocalizedString("Attempt %d of %d", comment: ""), attempt, maxAttempts)
         }
-        post(text)
+        post(text, info: [stepKey: step.rawValue, detailKey: detail ?? "", attemptKey: attempt])
     }
 
     static func reportRetry(_ step: Step, reason: String, nextAttempt: Int, delay: Int) {
         let text = String(format: NSLocalizedString("Step %d of %d: %@\n%@. Trying again in %ds (attempt %d of %d).", comment: ""),
                           step.rawValue, Step.allCases.count, step.title, reason, delay, nextAttempt, maxAttempts)
-        post(text)
+        let retry = String(format: NSLocalizedString("%@. Trying again in %ds.", comment: ""), reason, delay)
+        post(text, info: [stepKey: step.rawValue, attemptKey: nextAttempt, retryKey: retry])
     }
 
     static func clear() {
         post(nil)
     }
 
-    private static func post(_ text: String?) {
+    static func finish(success: Bool) {
+        post(nil, info: [doneKey: success])
+    }
+
+    private static func post(_ text: String?, info: [String: Any] = [:]) {
         if let text { debugLog("[SignInProgress] \(text.replacingOccurrences(of: "\n", with: " | "))") }
+        var userInfo = info
+        if let text { userInfo[textKey] = text }
+        let payload = userInfo as NSDictionary
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .signInProgressDidChange, object: nil,
-                                            userInfo: text.map { [textKey: $0] } ?? [:])
+                                            userInfo: payload as? [AnyHashable: Any])
         }
     }
 }

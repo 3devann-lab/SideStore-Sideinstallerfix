@@ -9,6 +9,9 @@
 @preconcurrency import UIKit
 
 import SideSign
+#if os(iOS)
+import SwiftUI
+#endif
 
 final class AuthenticationViewController: UIViewController
 {
@@ -17,6 +20,9 @@ final class AuthenticationViewController: UIViewController
     
     private weak var toastView: ToastView?
     private let statusLabel = UILabel()
+    #if os(iOS)
+    private let screenModel = SignInScreenModel()
+    #endif
     
     @IBOutlet private var appleIDTextField: UITextField!
     @IBOutlet private var passwordTextField: UITextField!
@@ -96,6 +102,10 @@ final class AuthenticationViewController: UIViewController
         self.setUpStatusLabel()
         NotificationCenter.default.addObserver(self, selector: #selector(AuthenticationViewController.signInProgressDidChange(_:)), name: .signInProgressDidChange, object: nil)
 
+        #if os(iOS)
+        self.installSignInScreen()
+        #endif
+
         self.update()
     }
     
@@ -162,7 +172,36 @@ private extension AuthenticationViewController
     @objc func signInProgressDidChange(_ notification: Notification)
     {
         self.setStatus(notification.userInfo?[SignInProgress.textKey] as? String)
+        #if os(iOS)
+        self.screenModel.apply(notification.userInfo)
+        #endif
     }
+
+    #if os(iOS)
+    func installSignInScreen()
+    {
+        self.overrideUserInterfaceStyle = .dark
+        self.scrollView.isHidden = true
+
+        let hostingController = UIHostingController(rootView: SignInScreen(model: self.screenModel))
+        hostingController.view.backgroundColor = .clear
+        hostingController.view.translatesAutoresizingMaskIntoConstraints = false
+
+        self.addChild(hostingController)
+        self.view.addSubview(hostingController.view)
+        NSLayoutConstraint.activate([
+            hostingController.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+            hostingController.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+            hostingController.view.topAnchor.constraint(equalTo: self.view.topAnchor),
+            hostingController.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor)
+        ])
+        hostingController.didMove(toParent: self)
+
+        self.screenModel.onSubmit = { [weak self] emailAddress, password in
+            self?.signIn(emailAddress: emailAddress, password: password)
+        }
+    }
+    #endif
 
     func setStatus(_ text: String?)
     {
@@ -200,7 +239,11 @@ private extension AuthenticationViewController
     @IBAction func authenticate()
     {
         guard let (emailAddress, password) = self.validate() else { return }
-        
+        self.signIn(emailAddress: emailAddress, password: password)
+    }
+
+    func signIn(emailAddress: String, password: String)
+    {
         self.appleIDTextField.resignFirstResponder()
         self.passwordTextField.resignFirstResponder()
         
@@ -213,18 +256,21 @@ private extension AuthenticationViewController
             case .failure(DeveloperPortalError.userCancelled):
                 debugLog("AuthenticationViewController: Two-factor authentication cancelled by user.")
                 DispatchQueue.main.async {
+                    self.finishScreen(success: false)
                     self.signInButton.isIndicatingActivity = false
                 }
 
             case .failure(DeveloperPortalError.accountRepairRequired):
                 debugLog("AuthenticationViewController: Account repair cancelled by user.")
                 DispatchQueue.main.async {
+                    self.finishScreen(success: false)
                     self.signInButton.isIndicatingActivity = false
                 }
 
             case .failure(let error as NSError):
                 debugLog("AuthenticationViewController: Authentication failed with error: \(error)")
                 DispatchQueue.main.async {
+                    self.finishScreen(success: false)
                     let error = error.withLocalizedTitle(NSLocalizedString("Failed to Sign In", comment: ""))
                     let toastView = ToastView(error: error)
                     toastView.show(in: self)
@@ -238,6 +284,7 @@ private extension AuthenticationViewController
                 
             case .success((let account, let session)):
                 DispatchQueue.main.async {
+                    self.finishScreen(success: true)
                     UIView.performWithoutAnimation {
                         let title = NSLocalizedString("Authenticated", comment: "")
                         let image = UIImage(systemName: "checkmark.circle.fill")
@@ -256,6 +303,13 @@ private extension AuthenticationViewController
         }
     }
     
+    func finishScreen(success: Bool)
+    {
+        #if os(iOS)
+        self.screenModel.finish(success: success)
+        #endif
+    }
+
     @IBAction func cancel(_ sender: UIBarButtonItem)
     {
         self.dismiss(animated: true) { [weak self] in
