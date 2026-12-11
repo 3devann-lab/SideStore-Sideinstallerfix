@@ -10,6 +10,33 @@ import UniformTypeIdentifiers
 
 struct FilesRootView: View {
     var body: some View {
+        NavigationView {
+            FolderView(url: FileOps.documents, title: NSLocalizedString("Files", comment: ""))
+        }
+        .navigationViewStyle(.stack)
+    }
+}
+
+struct FolderView: View {
+    let title: String
+    @StateObject private var model: FolderModel
+
+    @State private var searchText = ""
+    @State private var showImporter = false
+    @State private var previewURL: URL?
+    @State private var pendingDelete: FileEntry?
+
+    init(url: URL, title: String? = nil) {
+        self.title = title ?? url.lastPathComponent
+        _model = StateObject(wrappedValue: FolderModel(url: url))
+    }
+
+    private var filtered: [FileEntry] {
+        guard !searchText.isEmpty else { return model.entries }
+        return model.entries.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+    }
+
+    var body: some View {
         dialogs(listing)
             .onAppear { model.reload() }
     }
