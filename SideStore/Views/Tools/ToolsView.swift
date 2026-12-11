@@ -22,6 +22,24 @@ struct ToolsView: View {
 
     private var tiles: [ToolTile] {
         [
+            ToolTile(id: "themes", title: NSLocalizedString("Themes", comment: ""),
+                     subtitle: NSLocalizedString("Colors & backgrounds", comment: ""), icon: "paintpalette.fill", tint: .pink,
+                     destination: AnyView(ThemeGalleryView())),
+            ToolTile(id: "scripts", title: NSLocalizedString("Scripts", comment: ""),
+                     subtitle: NSLocalizedString("Automate SideStore", comment: ""), icon: "curlybraces", tint: .indigo,
+                     destination: AnyView(ScriptsView())),
+            ToolTile(id: "signer", title: NSLocalizedString("Certificate Signer", comment: ""),
+                     subtitle: NSLocalizedString("Your own .p12", comment: ""), icon: "signature", tint: .purple,
+                     destination: AnyView(CertificateSignerView())),
+            ToolTile(id: "doctor", title: NSLocalizedString("Install Doctor", comment: ""),
+                     subtitle: NSLocalizedString("Fix failed installs", comment: ""), icon: "cross.case.fill", tint: .teal,
+                     destination: AnyView(InstallDoctorSettingsView())),
+            ToolTile(id: "applock", title: NSLocalizedString("App Lock", comment: ""),
+                     subtitle: NSLocalizedString("Face ID only", comment: ""), icon: "faceid", tint: .green,
+                     destination: AnyView(AppLockSettingsView())),
+            ToolTile(id: "live", title: NSLocalizedString("Live Activities", comment: ""),
+                     subtitle: NSLocalizedString("Lock Screen & Island", comment: ""), icon: "platter.filled.top.iphone", tint: .blue,
+                     destination: AnyView(LiveActivitySettingsView())),
             ToolTile(id: "location", title: NSLocalizedString("Location", comment: ""),
                      subtitle: NSLocalizedString("Spoof GPS", comment: ""), icon: "location.fill", tint: .blue,
                      destination: AnyView(LocationSpoofView())),
@@ -77,6 +95,11 @@ struct ToolsView: View {
         ZStack {
             SideStoreBackground()
             ScrollView {
+                wrappedBanner
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .frame(maxWidth: 720)
+                    .frame(maxWidth: .infinity)
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(tiles) { tile in
                         NavigationLink(destination: tile.destination) { tileView(tile) }
@@ -89,6 +112,39 @@ struct ToolsView: View {
             }
         }
         .navigationTitle(NSLocalizedString("Tools", comment: ""))
+    }
+
+    private var wrappedBanner: some View {
+        SwiftUI.Button {
+            SideloadWrappedPresenter.present(from: UIGlass.topViewController())
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 50, height: 50)
+                    .background(Circle().fill(Color.white.opacity(0.2)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(format: NSLocalizedString("Sideload Wrapped %@", comment: ""), String(SideloadStats.currentYear)))
+                        .font(.headline)
+                        .foregroundColor(.white)
+                    Text(SideloadWrappedPresenter.isWrappedSeason
+                         ? NSLocalizedString("Your year is ready. Tap to watch.", comment: "")
+                         : NSLocalizedString("Your year so far", comment: ""))
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.85))
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "play.circle.fill").font(.title).foregroundColor(.white)
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 0.45, green: 0.2, blue: 0.95), .pink],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func tileView(_ tile: ToolTile) -> some View {
@@ -194,6 +250,49 @@ enum ToolsPresenter {
         hosting.modalPresentationStyle = .fullScreen
         controller = hosting
         presenter.present(hosting, animated: true)
+    }
+}
+
+struct ToolsTabView: View {
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        NavigationView {
+            ToolsView()
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        SwiftUI.Button(action: onOpenSettings) {
+                            Image(systemName: "person.crop.circle.fill")
+                        }
+                        .accessibilityLabel(Text(NSLocalizedString("Settings", comment: "")))
+                    }
+                }
+        }
+        .navigationViewStyle(.stack)
+    }
+}
+
+struct LiveActivitySettingsView: View {
+    @State private var enabled = UserDefaults.standard.liveActivitiesEnabled
+
+    var body: some View {
+        ToolScreen(NSLocalizedString("Live Activities", comment: "")) {
+            ToolSection(NSLocalizedString("Live Activities", comment: ""), icon: "platter.filled.top.iphone") {
+                Toggle(NSLocalizedString("Show progress on the Lock Screen", comment: ""), isOn: $enabled)
+                    .onChange(of: enabled) { on in
+                        UserDefaults.standard.liveActivitiesEnabled = on
+                        if !on { LiveActivityManager.shared.cancel() }
+                    }
+                Text(NSLocalizedString("Refreshes, installs, JIT launches and pairing codes show up on the Lock Screen and in the Dynamic Island. Needs iOS 16.1 or newer.", comment: ""))
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            ToolSection(NSLocalizedString("Widgets & Controls", comment: ""), icon: "square.grid.2x2.fill") {
+                SetupBullet(icon: "clock.badge.exclamationmark", tint: .orange, title: NSLocalizedString("Next Expiry widget", comment: ""),
+                            detail: NSLocalizedString("Long-press your Home or Lock Screen, tap Edit, then add SideStore › Next Expiry.", comment: ""))
+                SetupBullet(icon: "switch.2", tint: .blue, title: NSLocalizedString("Control Center buttons", comment: ""),
+                            detail: NSLocalizedString("On iOS 18 and newer, open Control Center, tap +, and add Refresh Apps, Launch JIT, Stop Location or Scripts.", comment: ""))
+            }
+        }
     }
 }
 #endif

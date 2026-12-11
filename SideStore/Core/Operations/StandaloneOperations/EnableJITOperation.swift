@@ -86,6 +86,17 @@ final class EnableJITOperation: BaseStandaloneOperation<StandaloneOperationConte
         } else {
             self.setProgress(30)
 
+            if #available(iOS 17, *) {
+                do {
+                    _ = try await JITLauncher.shared.launch(bundleID: targetBundleId, name: appName,
+                                                            options: JITLaunchOptions(removeMemoryLimit: userdefaults.jitRemoveMemoryLimit))
+                    await notifyJITSuccess(appName: appName)
+                    return
+                } catch {
+                    self.debugLog("[EnableJITOperation] Built-in JIT launch failed, trying attach to running app: \(error)")
+                }
+            }
+
             var lastError: Error?
             let maxRetries = 3
             for retry in 0..<maxRetries {

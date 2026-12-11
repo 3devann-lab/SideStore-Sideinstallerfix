@@ -103,6 +103,21 @@ final class PipelineRunner: Sendable
                  handler: PipelineExecutionHandler,
                  group: RefreshGroup) async throws -> RefreshGroup
     {
+        let token = PipelineActivity.began(operations, progress: group.progress)
+        do {
+            let result = try await self.performTracked(operations, handler: handler, group: group)
+            PipelineActivity.finished(token, results: group.results, error: nil)
+            return result
+        } catch {
+            PipelineActivity.finished(token, results: group.results, error: error)
+            throw error
+        }
+    }
+
+    private func performTracked(_ operations: [AppOperation],
+                                handler: PipelineExecutionHandler,
+                                group: RefreshGroup) async throws -> RefreshGroup
+    {
         let operations = operations.filter { progress.progress(for: $0) == nil || progress.progress(for: $0)?.isCancelled == true }
         guard !operations.isEmpty else { throw OperationError.cancelled }
         

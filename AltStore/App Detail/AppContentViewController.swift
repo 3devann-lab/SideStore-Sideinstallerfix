@@ -9,6 +9,9 @@
 @preconcurrency import UIKit
 
 import Nuke
+#if os(iOS)
+import SwiftUI
+#endif
 
 extension AppContentViewController
 {
@@ -80,7 +83,48 @@ final class AppContentViewController: UITableViewController
         
         self.descriptionTextView.toggleButton.addTarget(self, action: #selector(AppContentViewController.toggleCollapsingSection(_:)), for: .primaryActionTriggered)
         self.versionDescriptionTextView.toggleButton.addTarget(self, action: #selector(AppContentViewController.toggleCollapsingSection(_:)), for: .primaryActionTriggered)
+
+        #if os(iOS)
+        if self.app.versions.count > 0
+        {
+            self.installVersionHistoryFooter()
+        }
+        #endif
     }
+
+    #if os(iOS)
+    private func installVersionHistoryFooter()
+    {
+        let footer = UIView(frame: CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: 72))
+        var configuration = UIButton.Configuration.tinted()
+        configuration.title = String(format: NSLocalizedString("Version History (%d)", comment: ""), self.app.versions.count)
+        configuration.image = UIImage(systemName: "clock.arrow.circlepath")
+        configuration.imagePadding = 8
+        configuration.cornerStyle = .capsule
+        configuration.baseForegroundColor = self.app.tintColor ?? .altPrimary
+        configuration.baseBackgroundColor = self.app.tintColor ?? .altPrimary
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            self?.showVersionHistory()
+        })
+        button.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            button.heightAnchor.constraint(equalToConstant: 44)
+        ])
+        self.tableView.tableFooterView = footer
+    }
+
+    private func showVersionHistory()
+    {
+        weak var controller: UIViewController?
+        let view = VersionHistoryView(app: self.app) { controller?.dismiss(animated: true) }
+        let hosting = UIHostingController(rootView: view)
+        controller = hosting
+        self.present(hosting, animated: true)
+    }
+    #endif
     
     override func viewDidLayoutSubviews()
     {

@@ -657,7 +657,10 @@ extension FeaturedViewController
         {
         case _ where section.isFeaturedAppsSection: fallthrough
         case .recentlyUpdated:
-            let appViewController = AppViewController.makeAppViewController(app: storeApp)
+            var appViewController = AppViewController.makeAppViewController(app: storeApp)
+            #if os(iOS)
+            appViewController = appViewController.zoom(from: collectionView, at: indexPath)
+            #endif
             self.navigationController?.pushViewController(appViewController, animated: true)
             
         case .categories:

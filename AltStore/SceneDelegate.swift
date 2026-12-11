@@ -19,7 +19,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         // Use this method to optionally configure and attach the UIWindow `window` to the provided UIWindowScene `scene`.
         // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
-        guard let _ = (scene as? UIWindowScene) else { return }
+        guard let windowScene = (scene as? UIWindowScene) else { return }
+
+        #if os(iOS)
+        ThemeStyle.shared.applyToWindows()
+        AppLock.shared.sceneDidConnect(windowScene)
+        #endif
         
         if let context = connectionOptions.urlContexts.first
         {
@@ -53,6 +58,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
     func sceneDidBecomeActive(_ scene: UIScene)
     {
         debugLog("[SceneDelegate] sceneDidBecomeActive() invoked")
+        #if os(iOS)
+        if let windowScene = scene as? UIWindowScene {
+            AppLock.shared.sceneDidBecomeActive(windowScene)
+        }
+        AppLock.shared.whenUnlocked {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { ScriptTriggers.fire(.appOpen) }
+        }
+        #endif
         defer {
             // dump sidebackup logs if any
             Task.detached { await AppDelegate.dumpSideBackupLogsIfNeeded() }
@@ -75,8 +88,23 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         #endif
     }
 
+    func sceneWillResignActive(_ scene: UIScene)
+    {
+        #if os(iOS)
+        if let windowScene = scene as? UIWindowScene {
+            AppLock.shared.sceneWillResignActive(windowScene)
+        }
+        #endif
+    }
+
     func sceneDidEnterBackground(_ scene: UIScene)
     {
+        #if os(iOS)
+        if let windowScene = scene as? UIWindowScene {
+            AppLock.shared.sceneDidEnterBackground(windowScene)
+        }
+        #endif
+
         // Called as the scene transitions from the foreground to the background.
         // Use this method to save data, release shared resources, and store enough scene-specific state information
         // to restore the scene back to its current state.

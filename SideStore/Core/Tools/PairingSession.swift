@@ -50,7 +50,12 @@ final class PairingSession: ObservableObject {
             .store(in: &cancellables)
         pairing.$errorMessage
             .compactMap { $0 }
-            .sink { _ in PairingCodePiP.shared.finish() }
+            .sink { message in
+                PairingCodePiP.shared.finish()
+                Task { @MainActor in
+                    LiveActivityManager.shared.finish(title: NSLocalizedString("Pairing failed", comment: ""), detail: message, failed: true)
+                }
+            }
             .store(in: &cancellables)
     }
 
@@ -76,6 +81,7 @@ final class PairingSession: ObservableObject {
     func stop() {
         if pairing.isAdvertising { pairing.stopPairing() }
         PairingCodePiP.shared.finish()
+        if outcome == nil { LiveActivityManager.shared.cancel() }
     }
 
     func openDeveloperMode() {
@@ -89,6 +95,12 @@ final class PairingSession: ObservableObject {
 
     private func received(pin: String) {
         if usePiP { PairingCodePiP.shared.show(code: pin) }
+        LiveActivityManager.shared.start(.pairing,
+                                         title: NSLocalizedString("Pairing code", comment: ""),
+                                         detail: target == .thisDevice
+                                            ? NSLocalizedString("Type this in Settings › Privacy & Security", comment: "")
+                                            : NSLocalizedString("Type this on their iPhone", comment: ""),
+                                         code: pin)
         guard target == .thisDevice else { return }
         let content = UNMutableNotificationContent()
         content.title = NSLocalizedString("SideStore pairing code", comment: "")
@@ -100,6 +112,8 @@ final class PairingSession: ObservableObject {
 
     private func finished(_ device: MinimuxerPairedDevice) {
         PairingCodePiP.shared.finish(message: NSLocalizedString("Paired ✓", comment: ""))
+        LiveActivityManager.shared.finish(title: NSLocalizedString("Paired", comment: ""), detail: device.name, failed: false)
+        SideloadStats.shared.record(.pairing)
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["SideStore.PairingCode"])
         switch target {
         case .thisDevice:

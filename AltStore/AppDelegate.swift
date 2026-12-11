@@ -83,6 +83,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // Warning: this affects all screens through out the app, and basically overrides storyboard
         let stackViewAppearance = UIStackView.appearance(whenContainedInInstancesOf: [UINavigationBar.self])
         stackViewAppearance.spacing = -8        // adjust as needed
+        #if os(iOS)
+        ThemeStyle.applyGlobalAppearance()
+        #endif
         
         let dateFormatter = DateFormatter()
         dateFormatter.dateStyle = .medium

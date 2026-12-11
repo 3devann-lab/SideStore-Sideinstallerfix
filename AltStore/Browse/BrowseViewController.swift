@@ -646,7 +646,10 @@ extension BrowseViewController: UICollectionViewDelegateFlowLayout
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
     {
         let app = self.dataSource.item(at: indexPath)
-        let appViewController = AppViewController.makeAppViewController(app: app)
+        var appViewController = AppViewController.makeAppViewController(app: app)
+        #if os(iOS)
+        appViewController = appViewController.zoom(from: collectionView, at: indexPath)
+        #endif
         
         // Fall back to presentingViewController.navigationController in case we're being used for search results.
         let navigationController = self.navigationController ?? self.presentingViewController?.navigationController

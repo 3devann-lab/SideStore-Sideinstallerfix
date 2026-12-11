@@ -54,6 +54,7 @@ final class HomeStatusModel: ObservableObject {
     @Published var lastChecked: Date?
     @Published var tunnelOff = false
     @Published var onWiFi = true
+    @Published var apps: [InstalledApp] = []
 
     private struct ConnectionSnapshot: Sendable {
         let tunnelUp: Bool
@@ -181,6 +182,7 @@ final class HomeStatusModel: ObservableObject {
         }
 
         let activeApps = InstalledApp.fetch(InstalledApp.activeAppsFetchRequest(), in: context)
+        apps = activeApps.sorted { $0.expirationDate < $1.expirationDate }
         if let limit = UserDefaults.standard.activeAppsLimit {
             let used = activeApps.count
             let level: StatusLevel = used >= limit ? .warning : .good
@@ -225,6 +227,8 @@ final class HomeStatusModel: ObservableObject {
 struct HomeView: View {
     @StateObject private var model = HomeStatusModel()
     @ObservedObject private var repair = PairingRepair.shared
+    @ObservedObject private var theme = ThemeStyle.shared
+    @State private var pulse = false
 
     var onOpenSources: () -> Void = {}
     var onOpenNews: () -> Void = {}
@@ -274,7 +278,7 @@ struct HomeView: View {
                         cellularBanner
                     }
 
-                    toolsCard
+                    quickCards
 
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(model.items) { item in
@@ -308,26 +312,76 @@ struct HomeView: View {
         }
     }
 
+    private var soonest: InstalledApp? { model.apps.first }
+
+    private var orbColor: Color {
+        if model.readyLevel == .bad { return .red }
+        guard let app = soonest else { return model.readyLevel == .unknown ? .sideStorePrimary : model.readyLevel.color }
+        let days = app.expirationDate.timeIntervalSinceNow / 86_400
+        if days <= 1 { return .red }
+        if days <= 2 { return .orange }
+        return model.readyLevel == .warning ? .orange : .sideStorePrimary
+    }
+
+    private var orbFraction: Double {
+        guard let app = soonest else { return 1 }
+        let total = max(app.expirationDate.timeIntervalSince(app.refreshedDate), 1)
+        return min(max(app.expirationDate.timeIntervalSinceNow / total, 0), 1)
+    }
+
     private var heroCard: some View {
-        HStack(spacing: 16) {
+        VStack(spacing: 16) {
             ZStack {
                 Circle()
-                    .fill(model.readyLevel.color.opacity(0.2))
-                    .frame(width: 58, height: 58)
-                if model.isChecking && model.readyLevel == .unknown {
-                    ProgressView()
-                } else {
-                    Image(systemName: model.readyLevel.symbol)
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundColor(model.readyLevel.color)
+                    .fill(RadialGradient(colors: [orbColor.opacity(0.55), orbColor.opacity(0)],
+                                         center: .center, startRadius: 20, endRadius: 130))
+                    .frame(width: 250, height: 250)
+                    .scaleEffect(pulse ? 1.05 : 0.92)
+                    .opacity(pulse ? 1 : 0.7)
+                Circle()
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 14)
+                    .frame(width: 176, height: 176)
+                Circle()
+                    .trim(from: 0, to: orbFraction)
+                    .stroke(AngularGradient(colors: [orbColor.opacity(0.5), orbColor], center: .center),
+                            style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 176, height: 176)
+                    .shadow(color: orbColor.opacity(0.6), radius: 10)
+                    .animation(.spring(response: 0.8, dampingFraction: 0.8), value: orbFraction)
+                VStack(spacing: 0) {
+                    if model.isChecking && model.readyLevel == .unknown {
+                        ProgressView()
+                    } else if let app = soonest {
+                        let days = max(0, Int(ceil(app.expirationDate.timeIntervalSinceNow / 86_400)))
+                        Text("\(days)")
+                            .font(.system(size: 54, weight: .heavy, design: .rounded))
+                            .foregroundColor(.primary)
+                        Text(days == 1 ? NSLocalizedString("day left", comment: "") : NSLocalizedString("days left", comment: ""))
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                        Text(app.name)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: 120)
+                    } else {
+                        Image(systemName: model.readyLevel.symbol)
+                            .font(.system(size: 46, weight: .semibold))
+                            .foregroundColor(orbColor)
+                    }
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
+            .frame(height: 230)
+            .accessibilityElement(children: .combine)
+
+            VStack(spacing: 4) {
                 Text(model.readyTitle)
                     .font(.system(.title2, design: .rounded).weight(.bold))
                 Text(model.readyDetail)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 if let date = model.lastChecked {
                     Text(String(format: NSLocalizedString("Checked %@", comment: ""), date.formatted(date: .omitted, time: .shortened)))
@@ -335,19 +389,122 @@ struct HomeView: View {
                         .foregroundColor(.secondary)
                 }
             }
-            Spacer(minLength: 0)
-            SwiftUI.Button {
-                Task { await model.refresh() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.headline)
+
+            HStack(spacing: 10) {
+                SwiftUI.Button {
+                    SmartRefresh.forceNext = true
+                    Task { @MainActor in await SmartRefresh.runIfNeeded() }
+                } label: {
+                    Label(NSLocalizedString("Refresh All", comment: ""), systemImage: "arrow.triangle.2.circlepath")
+                        .frame(maxWidth: .infinity)
+                }
+                .glassButton(prominent: true, tint: orbColor)
+                .disabled(model.apps.isEmpty)
+
+                SwiftUI.Button {
+                    Task { await model.refresh() }
+                } label: {
+                    Label(NSLocalizedString("Recheck", comment: ""), systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity)
+                }
+                .glassButton()
+                .disabled(model.isChecking)
             }
-            .glassButton()
-            .disabled(model.isChecking)
         }
-        .padding(18)
-        .glassCard(cornerRadius: 26, tint: model.readyLevel == .unknown ? nil : model.readyLevel.color)
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .glassCard(cornerRadius: 32, tint: model.readyLevel == .unknown ? nil : orbColor)
         .animation(.easeInOut, value: model.readyTitle)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { pulse = true }
+        }
+    }
+
+    private var quickCards: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                if !model.apps.isEmpty {
+                    expiringCard
+                }
+                quickCard(icon: "sparkles", title: String(format: NSLocalizedString("Wrapped %@", comment: ""), String(SideloadStats.currentYear)),
+                          subtitle: SideloadWrappedPresenter.isWrappedSeason
+                            ? NSLocalizedString("Your year is ready", comment: "")
+                            : NSLocalizedString("Your year so far", comment: ""),
+                          colors: [Color(red: 0.45, green: 0.2, blue: 0.95), .pink]) {
+                    SideloadWrappedPresenter.present(from: UIGlass.topViewController())
+                }
+                quickCard(icon: "bolt.fill", title: NSLocalizedString("JIT", comment: ""),
+                          subtitle: NSLocalizedString("Launch an app with JIT", comment: ""), colors: [.yellow, .orange]) {
+                    ToolsPresenter.present(JITToolView(), from: UIGlass.topViewController())
+                }
+                quickCard(icon: "curlybraces", title: NSLocalizedString("Scripts", comment: ""),
+                          subtitle: String(format: NSLocalizedString("%d scripts", comment: ""), ScriptStore.shared.scripts.count),
+                          colors: [.indigo, .purple]) {
+                    ToolsPresenter.present(ScriptsView(), from: UIGlass.topViewController())
+                }
+                quickCard(icon: "paintpalette.fill", title: NSLocalizedString("Themes", comment: ""),
+                          subtitle: theme.current?.name ?? NSLocalizedString("Custom", comment: ""), colors: [.pink, .orange]) {
+                    ToolsPresenter.present(ThemeGalleryView(), from: UIGlass.topViewController())
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var expiringCard: some View {
+        SwiftUI.Button(action: onOpenMyApps) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(NSLocalizedString("Up next", comment: ""))
+                    .font(.headline)
+                HStack(spacing: 12) {
+                    ForEach(model.apps.prefix(4), id: \.objectID) { app in
+                        VStack(spacing: 6) {
+                            ZStack {
+                                ExpiryRing(refreshed: app.refreshedDate, expires: app.expirationDate, lineWidth: 3)
+                                    .frame(width: 54, height: 54)
+                                InstalledAppIcon(app: app, size: 42)
+                            }
+                            Text(shortDays(app.expirationDate))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(height: 140, alignment: .topLeading)
+            .glassCard(cornerRadius: 24)
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func shortDays(_ date: Date) -> String {
+        let days = Int(ceil(date.timeIntervalSinceNow / 86_400))
+        if days <= 0 { return NSLocalizedString("Expired", comment: "") }
+        return String(format: NSLocalizedString("%dd", comment: ""), days)
+    }
+
+    private func quickCard(icon: String, title: String, subtitle: String, colors: [Color], action: @escaping () -> Void) -> some View {
+        SwiftUI.Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer(minLength: 0)
+                Text(title).font(.headline).foregroundColor(.white).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundColor(.white.opacity(0.85)).lineLimit(2)
+            }
+            .padding(16)
+            .frame(width: 150, height: 140, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private var repairBanner: some View {
@@ -423,30 +580,6 @@ struct HomeView: View {
         }
         .padding(16)
         .glassCard(cornerRadius: 22, tint: .orange)
-    }
-
-    private var toolsCard: some View {
-        SwiftUI.Button(action: onOpenTools) {
-            HStack(spacing: 14) {
-                Image(systemName: "wrench.and.screwdriver.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 48, height: 48)
-                    .background(Color.sideStorePrimary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(NSLocalizedString("Tools", comment: "")).font(.headline)
-                    Text(NSLocalizedString("Location, pairing, JIT, App IDs, clones, troubleshooter", comment: ""))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundColor(.secondary)
-            }
-            .padding(16)
-            .glassCard(cornerRadius: 22, tint: .sideStorePrimary)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 
     private func tile(_ item: StatusItem) -> some View {

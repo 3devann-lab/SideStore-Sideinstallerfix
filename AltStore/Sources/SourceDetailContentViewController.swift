@@ -351,7 +351,10 @@ extension SourceDetailContentViewController
             }
             
         case (.featuredApps, let storeApp as StoreApp):
-            let appViewController = AppViewController.makeAppViewController(app: storeApp)
+            var appViewController = AppViewController.makeAppViewController(app: storeApp)
+            #if os(iOS)
+            appViewController = appViewController.zoom(from: collectionView, at: indexPath)
+            #endif
             self.navigationController?.pushViewController(appViewController, animated: true)
             
         default: break

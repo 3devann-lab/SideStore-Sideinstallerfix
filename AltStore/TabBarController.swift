@@ -33,7 +33,8 @@ final class TabBarController: UITabBarController
     private var newsViewController: UIViewController?
     private weak var homeNavigationController: UINavigationController?
     private weak var myAppsNavigationController: UIViewController?
-    private weak var settingsNavigationController: UIViewController?
+    private var settingsNavigationController: UIViewController?
+    private weak var toolsController: UIViewController?
     
     required init?(coder aDecoder: NSCoder)
     {
@@ -82,18 +83,16 @@ final class TabBarController: UITabBarController
                 controller.title = NSLocalizedString("Health Check", comment: "")
                 self?.showOnHome(controller)
             },
-            onOpenSettings: { [weak self] in self?.switchTo(self?.settingsNavigationController) },
+            onOpenSettings: { [weak self] in self?.presentSettings() },
             onOpenMyApps: { [weak self] in self?.switchTo(self?.myAppsNavigationController) },
             onOpenAppIDs: { [weak self] in ToolsPresenter.present(AppIDManagerView(), from: self) },
-            onOpenTools: { [weak self] in ToolsPresenter.present(ToolsView(), from: self) },
+            onOpenTools: { [weak self] in self?.switchTo(self?.toolsController) },
             onOpenTroubleshooter: { [weak self] in ToolsPresenter.present(TroubleshooterView(), from: self) }
         )
         let homeController = UIHostingController(rootView: homeView)
         homeController.title = NSLocalizedString("Home", comment: "")
         homeController.navigationItem.largeTitleDisplayMode = .always
-        homeController.navigationItem.rightBarButtonItem = UIBarButtonItem(
-            image: UIImage(systemName: "wrench.and.screwdriver.fill"),
-            primaryAction: UIAction { [weak self] _ in ToolsPresenter.present(ToolsView(), from: self) })
+        homeController.navigationItem.rightBarButtonItem = self.makeProfileButton()
         homeController.view.backgroundColor = .systemBackground
         newsNavigationController.setViewControllers([homeController], animated: false)
         newsNavigationController.tabBarItem = UITabBarItem(title: NSLocalizedString("Home", comment: ""),
@@ -107,18 +106,73 @@ final class TabBarController: UITabBarController
                                                   image: UIImage(systemName: "folder"),
                                                   selectedImage: UIImage(systemName: "folder.fill"))
 
+        let toolsController = UIHostingController(rootView: ToolsTabView(onOpenSettings: { [weak self] in self?.presentSettings() }))
+        toolsController.view.backgroundColor = .systemBackground
+        toolsController.tabBarItem = UITabBarItem(title: NSLocalizedString("Tools", comment: ""),
+                                                  image: UIImage(systemName: "wrench.and.screwdriver"),
+                                                  selectedImage: UIImage(systemName: "wrench.and.screwdriver.fill"))
+        self.toolsController = toolsController
+
+        let browseController = controllers[Tab.browse.rawValue]
+        browseController.tabBarItem.title = NSLocalizedString("Store", comment: "")
+        browseController.tabBarItem.image = UIImage(systemName: "bag")
+        browseController.tabBarItem.selectedImage = UIImage(systemName: "bag.fill")
+
+        if let settingsNavigationController = controllers[Tab.settings.rawValue] as? UINavigationController,
+           let settingsRoot = settingsNavigationController.viewControllers.first
+        {
+            let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak settingsNavigationController] _ in
+                settingsNavigationController?.dismiss(animated: true)
+            })
+            if settingsRoot.navigationItem.leftBarButtonItem == nil
+            {
+                settingsRoot.navigationItem.leftBarButtonItem = done
+            }
+            else
+            {
+                settingsRoot.navigationItem.rightBarButtonItem = done
+            }
+            settingsNavigationController.modalPresentationStyle = .pageSheet
+        }
+
         self.viewControllers = [
             newsNavigationController,
-            controllers[Tab.browse.rawValue],
+            browseController,
             controllers[Tab.myApps.rawValue],
-            filesController,
-            controllers[Tab.settings.rawValue]
+            toolsController,
+            filesController
         ]
 
         if #available(iOS 26.0, *)
         {
             self.tabBarMinimizeBehavior = .onScrollDown
         }
+    }
+
+    private func makeProfileButton() -> UIBarButtonItem
+    {
+        let item = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle.fill"),
+                                   primaryAction: UIAction { [weak self] _ in self?.presentSettings() })
+        item.accessibilityLabel = NSLocalizedString("Settings", comment: "")
+        return item
+    }
+
+    func presentSettings(completion: (() -> Void)? = nil)
+    {
+        guard let settings = self.settingsNavigationController else { return }
+        if settings.presentingViewController != nil
+        {
+            completion?()
+            return
+        }
+        if self.viewControllers?.contains(settings) == true
+        {
+            self.selectedViewController = settings
+            completion?()
+            return
+        }
+        let presenter = self.presentedViewController ?? self
+        presenter.present(settings, animated: true, completion: completion)
     }
 
     private func showOnHome(_ viewController: UIViewController?)
@@ -211,6 +265,10 @@ private extension TabBarController
 
     @objc func openErrorLog(_ notification: Notification)
     {
+        #if os(iOS)
+        self.presentSettings()
+        #else
         self.switchTo(self.settingsNavigationController ?? self.viewControllers?[Tab.settings.rawValue])
+        #endif
     }
 }

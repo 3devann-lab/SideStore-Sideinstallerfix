@@ -19,5 +19,18 @@ struct AltWidgetBundle: WidgetBundle
         TextLockScreenWidget()
         
         ActiveAppsWidget()
+
+        NextExpiryWidget()
+
+        if #available(iOSApplicationExtension 16.1, *) {
+            SideStoreLiveActivity()
+        }
+
+        if #available(iOSApplicationExtension 18.0, *) {
+            RefreshAppsControl()
+            LaunchJITControl()
+            StopLocationControl()
+            ScriptsControl()
+        }
     }
 }
