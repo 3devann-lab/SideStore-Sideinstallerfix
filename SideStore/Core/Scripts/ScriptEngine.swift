@@ -250,12 +250,12 @@ final class ScriptRun: @unchecked Sendable {
         add("log", logger(.log))
         api.setObject(["trigger": trigger.rawValue, "script": name], forKeyedSubscript: "context" as NSString)
 
-        let apps: @convention(block) () -> JSValue = { in
+        let apps: @convention(block) () -> JSValue = {
             self.promise { try await ScriptAPI.apps() }
         }
         add("apps", apps)
 
-        let refreshAll: @convention(block) () -> JSValue = { in
+        let refreshAll: @convention(block) () -> JSValue = {
             self.promise { try await ScriptAPI.refresh(bundleIDs: nil) }
         }
         add("refreshAll", refreshAll)
@@ -290,12 +290,12 @@ final class ScriptRun: @unchecked Sendable {
         }
         add("confirm", confirm)
 
-        let wifi: @convention(block) () -> JSValue = { in
+        let wifi: @convention(block) () -> JSValue = {
             self.promise { minimuxer.network.isWifiSatisfied }
         }
         add("wifi", wifi)
 
-        let tunnel: @convention(block) () -> JSValue = { in
+        let tunnel: @convention(block) () -> JSValue = {
             self.promise {
                 if case .success = await isMinimuxerReady() { return true }
                 return false
@@ -303,12 +303,12 @@ final class ScriptRun: @unchecked Sendable {
         }
         add("tunnel", tunnel)
 
-        let battery: @convention(block) () -> JSValue = { in
+        let battery: @convention(block) () -> JSValue = {
             self.promise { ScriptAPI.battery() }
         }
         add("battery", battery)
 
-        let device: @convention(block) () -> JSValue = { in
+        let device: @convention(block) () -> JSValue = {
             self.promise { ScriptAPI.device() }
         }
         add("device", device)
@@ -324,7 +324,7 @@ final class ScriptRun: @unchecked Sendable {
         }
         add("setLocation", setLocation)
 
-        let clearLocation: @convention(block) () -> JSValue = { in
+        let clearLocation: @convention(block) () -> JSValue = {
             self.promise { try await LocationSimulator.shared.clear(); return true }
         }
         add("clearLocation", clearLocation)
