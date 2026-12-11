@@ -53,12 +53,14 @@ final class HomeStatusModel: ObservableObject {
     @Published var isChecking = false
     @Published var lastChecked: Date?
     @Published var tunnelOff = false
+    @Published var onWiFi = true
 
     private struct ConnectionSnapshot: Sendable {
         let tunnelUp: Bool
         let reachable: Bool
         let ready: Bool
         let readyError: String?
+        let result: Result<Bool, MinimuxerError>
     }
 
     func refresh() async {
@@ -81,11 +83,13 @@ final class HomeStatusModel: ObservableObject {
             let result = await minimuxer.core.isReady(withDDIMountCheck: false)
             switch result {
             case .success:
-                return ConnectionSnapshot(tunnelUp: tunnelUp, reachable: reachable, ready: true, readyError: nil)
+                return ConnectionSnapshot(tunnelUp: tunnelUp, reachable: reachable, ready: true, readyError: nil, result: result)
             case .failure(let error):
-                return ConnectionSnapshot(tunnelUp: tunnelUp, reachable: reachable, ready: false, readyError: error.localizedDescription)
+                return ConnectionSnapshot(tunnelUp: tunnelUp, reachable: reachable, ready: false, readyError: error.localizedDescription, result: result)
             }
         }.value
+        PairingRepair.shared.record(snapshot.result)
+        onWiFi = snapshot.ready || minimuxer.network.isWifiSatisfied
 
         items = [connectionItem(snapshot)] + makeLocalItems()
         tunnelOff = ConnectionConfig.shared.useLocalVPN && !snapshot.tunnelUp && !snapshot.reachable
@@ -220,6 +224,7 @@ final class HomeStatusModel: ObservableObject {
 
 struct HomeView: View {
     @StateObject private var model = HomeStatusModel()
+    @ObservedObject private var repair = PairingRepair.shared
 
     var onOpenSources: () -> Void = {}
     var onOpenNews: () -> Void = {}
@@ -259,6 +264,14 @@ struct HomeView: View {
 
                     if model.tunnelOff {
                         wireGuardBanner
+                    }
+
+                    if repair.needsRepair {
+                        repairBanner
+                    }
+
+                    if !model.onWiFi {
+                        cellularBanner
                     }
 
                     toolsCard
@@ -335,6 +348,53 @@ struct HomeView: View {
         .padding(18)
         .glassCard(cornerRadius: 26, tint: model.readyLevel == .unknown ? nil : model.readyLevel.color)
         .animation(.easeInOut, value: model.readyTitle)
+    }
+
+    private var repairBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(NSLocalizedString("Your pairing file stopped working", comment: ""), systemImage: "link.badge.plus")
+                .font(.headline)
+                .foregroundColor(.red)
+            Text(NSLocalizedString("This usually happens after an iOS update or after resetting settings. Pair again from Settings and SideStore swaps in the new file for you.", comment: ""))
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+            if let reason = repair.reason {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(3)
+            }
+            HStack(spacing: 10) {
+                SwiftUI.Button {
+                    ToolsPresenter.present(SelfPairView(), from: UIGlass.topViewController())
+                } label: {
+                    Label(NSLocalizedString("Pair Again", comment: ""), systemImage: "lock.iphone").frame(maxWidth: .infinity)
+                }
+                .glassButton(prominent: true, tint: .red)
+                SwiftUI.Button {
+                    ToolsPresenter.present(PairingFileManagementView(), from: UIGlass.topViewController())
+                } label: {
+                    Label(NSLocalizedString("Import File", comment: ""), systemImage: "doc.badge.plus").frame(maxWidth: .infinity)
+                }
+                .glassButton()
+            }
+        }
+        .padding(16)
+        .glassCard(cornerRadius: 22, tint: .red)
+    }
+
+    private var cellularBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(NSLocalizedString("You're on mobile data", comment: ""), systemImage: "antenna.radiowaves.left.and.right")
+                .font(.headline)
+                .foregroundColor(.orange)
+            Text(NSLocalizedString("iOS only lets SideStore reach this iPhone over Wi-Fi. Join any Wi-Fi or a friend's Personal Hotspot to install or refresh. If a refresh fails now, SideStore retries it the next time you open it on Wi-Fi.", comment: ""))
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 22, tint: .orange)
     }
 
     private var wireGuardBanner: some View {

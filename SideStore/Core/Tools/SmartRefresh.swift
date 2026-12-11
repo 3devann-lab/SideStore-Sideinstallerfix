@@ -6,10 +6,12 @@
 #if os(iOS)
 import UIKit
 import CoreData
+import Minimuxer
 
 @MainActor
 enum SmartRefresh {
     private static var isRunning = false
+    static var forceNext = false
 
     static func scheduleCheck() {
         Task { @MainActor in
@@ -32,13 +34,23 @@ enum SmartRefresh {
 
     static func runIfNeeded() async {
         let defaults = UserDefaults.standard
-        guard defaults.smartRefreshEnabled, !isRunning,
-              DatabaseManager.shared.isStarted, AuthManager.shared.isAuthenticated,
+        guard !isRunning, DatabaseManager.shared.isStarted, AuthManager.shared.isAuthenticated,
               UIApplication.shared.applicationState == .active else { return }
-        if let last = defaults.lastSmartRefreshDate, Date().timeIntervalSince(last) < 3_600 { return }
 
-        let apps = appsNeedingRefresh(in: DatabaseManager.shared.viewContext)
-        guard !apps.isEmpty else { return }
+        let retryingWiFi = (defaults.pendingWiFiRefresh && minimuxer.network.isWifiSatisfied) || forceNext
+        forceNext = false
+        let apps: [InstalledApp]
+        if retryingWiFi {
+            apps = InstalledApp.fetchAppsForRefreshingAll(in: DatabaseManager.shared.viewContext).filter { !$0.isRefreshing }
+        } else {
+            guard defaults.smartRefreshEnabled else { return }
+            if let last = defaults.lastSmartRefreshDate, Date().timeIntervalSince(last) < 3_600 { return }
+            apps = appsNeedingRefresh(in: DatabaseManager.shared.viewContext)
+        }
+        guard !apps.isEmpty else {
+            if retryingWiFi { defaults.pendingWiFiRefresh = false }
+            return
+        }
 
         isRunning = true
         guard case .success = await isMinimuxerReady() else {
@@ -46,10 +58,13 @@ enum SmartRefresh {
             return
         }
         defaults.lastSmartRefreshDate = Date()
+        if retryingWiFi { defaults.pendingWiFiRefresh = false }
 
         let presenter = UIGlass.topViewController()
         if let presenter {
-            let text = String(format: NSLocalizedString("Refreshing %d app(s) that expire soon", comment: ""), apps.count)
+            let text = retryingWiFi
+                ? String(format: NSLocalizedString("Back on Wi-Fi: refreshing %d app(s)", comment: ""), apps.count)
+                : String(format: NSLocalizedString("Refreshing %d app(s) that expire soon", comment: ""), apps.count)
             ToastView(text: text, detailText: apps.map(\.name).joined(separator: ", ")).show(in: presenter)
         }
 
@@ -62,6 +77,7 @@ enum SmartRefresh {
                     return false
                 }
                 guard let presenter = UIGlass.topViewController() else { return }
+                RefreshReminders.reschedule()
                 if failures.isEmpty {
                     ToastView(text: NSLocalizedString("Apps refreshed", comment: ""), detailText: nil).show(in: presenter)
                 } else {

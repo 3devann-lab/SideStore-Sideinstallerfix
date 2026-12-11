@@ -211,10 +211,18 @@ public func ensureMinimuxerReady() async throws {
         )
     }
     if !CellularRefreshManager.shared.isEnabled {
-        try await withRemotePairingRetry {
-            if case .failure(let error) = await isMinimuxerReady() {
-                throw error.asOperationError
+        do {
+            try await withRemotePairingRetry {
+                if case .failure(let error) = await isMinimuxerReady() {
+                    throw error.asOperationError
+                }
             }
+        } catch {
+            if !minimuxer.network.isWifiSatisfied {
+                UserDefaults.standard.pendingWiFiRefresh = true
+                throw OperationError.noConnection(reason: NSLocalizedString("You're on mobile data. iOS only lets SideStore reach this iPhone over Wi-Fi, so join any Wi-Fi or a friend's Personal Hotspot. SideStore will refresh your apps the next time you open it on Wi-Fi.", comment: ""))
+            }
+            throw error
         }
     }
 }
