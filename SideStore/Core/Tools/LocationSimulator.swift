@@ -81,10 +81,10 @@ final class LocationSimulator: @unchecked Sendable {
     #if canImport(IDevice)
     private var adapter: OpaquePointer?
     private var handshake: OpaquePointer?
-    private var server: OpaquePointer?
-    private var simulation: OpaquePointer?
+    private var dtx: OpaquePointer?
     private var provider: OpaquePointer?
-    private var lockdownSimulation: OpaquePointer?
+    private var dtxMessageID: UInt32 = 0
+    private let locationChannel: UInt32 = 1
     #endif
 
     private init() {}
@@ -94,6 +94,7 @@ final class LocationSimulator: @unchecked Sendable {
         try await prepareDevice()
         let (proto, content, ip) = try await connectionInputs()
         try await worker.run {
+            self.lastInputs = (content, ip)
             try self.ensureSession(proto: proto, content: content, ip: ip)
             do {
                 try self.send(latitude: latitude, longitude: longitude)
@@ -116,15 +117,16 @@ final class LocationSimulator: @unchecked Sendable {
 
     func clear() async throws {
         #if canImport(IDevice)
+        let inputs = try? await connectionInputs()
         try await worker.run {
             defer {
                 self.teardown()
                 self.isActive = false
             }
-            if let simulation = self.simulation {
-                try self.check(location_simulation_clear(simulation), step: "Clear location")
-            } else if let lockdownSimulation = self.lockdownSimulation {
-                try self.check(lockdown_location_simulation_clear(lockdownSimulation), step: "Clear location")
+            if self.dtx != nil {
+                try self.sendDTX(selector: "stopLocationSimulation", arguments: [], channel: self.locationChannel)
+            } else if let inputs, !self.usesRSD {
+                try self.sendLockdownLocation(nil, content: inputs.1, ip: inputs.2)
             }
         }
         await MainActor.run {
@@ -207,18 +209,19 @@ final class LocationSimulator: @unchecked Sendable {
     }
 
     private func ensureSession(proto: PairingProtocol, content: String, ip: String) throws {
-        if simulation != nil || lockdownSimulation != nil { return }
+        guard usesRSD else { return }
+        if dtx != nil { return }
         do {
-            try openSession(proto: proto, content: content, ip: ip)
+            try openTunnel(proto: proto, content: content, ip: ip)
+            try openInstruments()
         } catch {
             teardown()
             throw error
         }
     }
 
-    private func openSession(proto: PairingProtocol, content: String, ip: String) throws {
+    private func openTunnel(proto: PairingProtocol, content: String, ip: String) throws {
         let bytes = Array(content.utf8)
-
         if proto == .rppairing {
             var pairingFile: OpaquePointer?
             try check(rp_pairing_file_from_bytes(bytes, UInt(bytes.count), &pairingFile), step: "Read pairing file")
@@ -227,53 +230,175 @@ final class LocationSimulator: @unchecked Sendable {
                 try check(tunnel_create_rppairing_with_options(address, length, "SideStore", pairingFile, false, nil, nil, &adapter, &handshake),
                           step: "Open tunnel")
             }
-        } else {
-            var pairingFile: OpaquePointer?
-            try check(idevice_pairing_file_from_bytes(bytes, UInt(bytes.count), &pairingFile), step: "Read pairing file")
-            try withAddress(ip, port: 62078) { address, _ in
-                try check(idevice_tcp_provider_new(address, pairingFile, "SideStore", &provider), step: "Connect to lockdown")
-            }
-            if !usesRSD {
-                try check(lockdown_location_simulation_connect(provider, &lockdownSimulation), step: "Start location service")
-                return
-            }
-            var proxy: OpaquePointer?
-            try check(core_device_proxy_connect(provider, &proxy), step: "Start CoreDevice proxy")
-            var rsdPort: UInt16 = 0
-            if let error = core_device_proxy_get_server_rsd_port(proxy, &rsdPort) {
-                core_device_proxy_free(proxy)
-                try check(error, step: "Find RSD port")
-            }
-            try check(core_device_proxy_create_tcp_adapter(proxy, &adapter), step: "Create tunnel adapter")
-            var stream: OpaquePointer?
-            try check(adapter_connect(adapter, rsdPort, &stream), step: "Connect to RSD")
-            try check(rsd_handshake_new(stream, &handshake), step: "RSD handshake")
+            return
         }
-
-        try check(remote_server_connect_rsd(adapter, handshake, &server), step: "Start instruments service")
-        try check(location_simulation_new(server, &simulation), step: "Start location service")
+        try openProvider(content: content, ip: ip)
+        var proxy: OpaquePointer?
+        try check(core_device_proxy_connect(provider, &proxy), step: "Start CoreDevice proxy")
+        var rsdPort: UInt16 = 0
+        if let error = core_device_proxy_get_server_rsd_port(proxy, &rsdPort) {
+            core_device_proxy_free(proxy)
+            try check(error, step: "Find RSD port")
+        }
+        try check(core_device_proxy_create_tcp_adapter(proxy, &adapter), step: "Create tunnel adapter")
+        var stream: OpaquePointer?
+        try check(adapter_connect(adapter, rsdPort, &stream), step: "Connect to RSD")
+        try check(rsd_handshake_new(stream, &handshake), step: "RSD handshake")
     }
 
+    private func openProvider(content: String, ip: String) throws {
+        if provider != nil { return }
+        let bytes = Array(content.utf8)
+        var pairingFile: OpaquePointer?
+        try check(idevice_pairing_file_from_bytes(bytes, UInt(bytes.count), &pairingFile), step: "Read pairing file")
+        try withAddress(ip, port: 62078) { address, _ in
+            try check(idevice_tcp_provider_new(address, pairingFile, "SideStore", &provider), step: "Connect to lockdown")
+        }
+    }
+
+    private func openInstruments() throws {
+        var service: UnsafeMutablePointer<CRsdService>?
+        try check(rsd_get_service_info(handshake, "com.apple.instruments.dtservicehub", &service), step: "Find instruments service")
+        guard let service else { throw LocationSimulatorError.ffi("Find instruments service", "not found") }
+        let port = service.pointee.port
+        rsd_free_service(service)
+
+        var stream: OpaquePointer?
+        try check(adapter_connect(adapter, port, &stream), step: "Connect to instruments")
+        try check(debug_proxy_new(stream, &dtx), step: "Open instruments stream")
+        dtxMessageID = 0
+
+        let identifier = try archive("com.apple.instruments.server.services.LocationSimulation" as NSString)
+        try sendDTX(selector: "_requestChannelWithCode:identifier:",
+                    arguments: [.int32(locationChannel), .object(identifier)], channel: 0)
+    }
+
+    private enum DTXArgument {
+        case int32(UInt32)
+        case object(Data)
+    }
+
+    private func archive(_ object: Any) throws -> Data {
+        try NSKeyedArchiver.archivedData(withRootObject: object, requiringSecureCoding: false)
+    }
+
+    private func appendLE<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
+        withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+    }
+
+    private func sendDTX(selector: String, arguments: [DTXArgument], channel: UInt32) throws {
+        guard let dtx else { throw LocationSimulatorError.ffi("Send", "instruments stream is closed") }
+
+        var items = Data()
+        for argument in arguments {
+            appendLE(UInt32(0x0A), to: &items)
+            switch argument {
+            case .int32(let value):
+                appendLE(UInt32(3), to: &items)
+                appendLE(value, to: &items)
+            case .object(let data):
+                appendLE(UInt32(2), to: &items)
+                appendLE(UInt32(data.count), to: &items)
+                items.append(data)
+            }
+        }
+        var aux = Data()
+        if !items.isEmpty {
+            appendLE(UInt64(0x1F0), to: &aux)
+            appendLE(UInt64(items.count), to: &aux)
+            aux.append(items)
+        }
+        let selectorData = try archive(selector as NSString)
+
+        var payloadHeader = Data()
+        appendLE(UInt32(0x2 | 0x1000), to: &payloadHeader)
+        appendLE(UInt32(aux.count), to: &payloadHeader)
+        appendLE(UInt64(aux.count + selectorData.count), to: &payloadHeader)
+
+        dtxMessageID += 1
+        var message = Data()
+        appendLE(UInt32(0x1F3D_5B79), to: &message)
+        appendLE(UInt32(32), to: &message)
+        appendLE(UInt16(0), to: &message)
+        appendLE(UInt16(1), to: &message)
+        appendLE(UInt32(payloadHeader.count + aux.count + selectorData.count), to: &message)
+        appendLE(dtxMessageID, to: &message)
+        appendLE(UInt32(0), to: &message)
+        appendLE(channel, to: &message)
+        appendLE(UInt32(1), to: &message)
+        message.append(payloadHeader)
+        message.append(aux)
+        message.append(selectorData)
+
+        let bytes = [UInt8](message)
+        try check(debug_proxy_send_raw(dtx, bytes, UInt(bytes.count)), step: selector)
+    }
+
+    private func sendLockdownLocation(_ coordinate: (Double, Double)?, content: String, ip: String) throws {
+        try openProvider(content: content, ip: ip)
+        var client: OpaquePointer?
+        try check(lockdownd_connect(provider, &client), step: "Connect to lockdown")
+        defer { lockdownd_client_free(client) }
+        var pairingFile: OpaquePointer?
+        try check(idevice_provider_get_pairing_file(provider, &pairingFile), step: "Read pairing file")
+        defer { idevice_pairing_file_free(pairingFile) }
+        try check(lockdownd_start_session(client, pairingFile), step: "Start lockdown session")
+        var port: UInt16 = 0
+        var ssl = false
+        try check(lockdownd_start_service(client, "com.apple.dt.simulatelocation", &port, &ssl), step: "Start location service")
+
+        var device: OpaquePointer?
+        try withAddress(ip, port: port) { address, length in
+            try check(idevice_new_tcp_socket(address, length, "SideStore", &device), step: "Connect to location service")
+        }
+        if ssl {
+            if let error = idevice_start_session(device, pairingFile, false) {
+                idevice_free(device)
+                try check(error, step: "Secure location service")
+            }
+        }
+        var stream: OpaquePointer?
+        try check(idevice_to_stream(device, &stream), step: "Open location stream")
+        var raw: OpaquePointer?
+        try check(debug_proxy_new(stream, &raw), step: "Open location stream")
+        defer { debug_proxy_free(raw) }
+
+        var packet = Data()
+        func appendBE(_ value: UInt32) { withUnsafeBytes(of: value.bigEndian) { packet.append(contentsOf: $0) } }
+        if let coordinate {
+            appendBE(0)
+            for text in [String(coordinate.0), String(coordinate.1)] {
+                let utf8 = Array(text.utf8)
+                appendBE(UInt32(utf8.count))
+                packet.append(contentsOf: utf8)
+            }
+        } else {
+            appendBE(1)
+        }
+        let bytes = [UInt8](packet)
+        try check(debug_proxy_send_raw(raw, bytes, UInt(bytes.count)), step: "Set location")
+    }
+
+    private var lastInputs: (String, String)?
+
     private func send(latitude: Double, longitude: Double) throws {
-        if let simulation {
-            try check(location_simulation_set(simulation, latitude, longitude), step: "Set location")
-        } else if let lockdownSimulation {
-            try check(lockdown_location_simulation_set(lockdownSimulation, String(latitude), String(longitude)), step: "Set location")
+        if dtx != nil {
+            try sendDTX(selector: "simulateLocationWithLatitude:longitude:",
+                        arguments: [.object(try archive(NSNumber(value: latitude))), .object(try archive(NSNumber(value: longitude)))],
+                        channel: locationChannel)
+        } else if let inputs = lastInputs {
+            try sendLockdownLocation((latitude, longitude), content: inputs.0, ip: inputs.1)
         }
     }
 
     private func teardown() {
-        if let simulation { location_simulation_free(simulation) }
-        if let server { remote_server_free(server) }
+        if let dtx { debug_proxy_free(dtx) }
         if let handshake { rsd_handshake_free(handshake) }
         if let adapter { adapter_free(adapter) }
-        if let lockdownSimulation { lockdown_location_simulation_free(lockdownSimulation) }
         if let provider { idevice_provider_free(provider) }
-        simulation = nil
-        server = nil
+        dtx = nil
         handshake = nil
         adapter = nil
-        lockdownSimulation = nil
         provider = nil
     }
     #else
