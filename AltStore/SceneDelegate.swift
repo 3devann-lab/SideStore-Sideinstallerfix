@@ -66,6 +66,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
 
         #if os(iOS)
         SmartRefresh.scheduleCheck()
+        RefreshReminders.registerCategory()
+        RefreshReminders.reschedule()
+        if DatabaseManager.shared.isStarted, !UserDefaults.standard.hasCelebratedFirstInstall,
+           InstalledApp.fetchAppsForRefreshingAll(in: DatabaseManager.shared.viewContext).contains(where: { $0.bundleIdentifier != StoreApp.altstoreAppID }) {
+            UserDefaults.standard.hasCelebratedFirstInstall = true
+        }
         #endif
     }
 

@@ -199,6 +199,23 @@ public class DatabaseManager: @unchecked Sendable
         return activeTeam
     }
 
+    private static func moveOfficialSource(in context: NSManagedObjectContext)
+    {
+        guard let officialID = try? Source.sourceID(from: AppConstants.Sources.officialSideStoreSourceURL),
+              officialID != Source.altStoreIdentifier,
+              let official = Source.first(satisfying: NSPredicate(format: "%K == %@", #keyPath(Source.identifier), officialID), in: context)
+        else { return }
+
+        if Source.first(satisfying: NSPredicate(format: "%K == %@", #keyPath(Source.identifier), Source.altStoreIdentifier), in: context) == nil
+        {
+            try? official.setSourceURL(Source.altStoreSourceURL)
+        }
+        else
+        {
+            context.delete(official)
+        }
+    }
+
     private func prepareDatabase() async throws
     {
         guard !Bundle.isAppExtension() else { return }
@@ -213,6 +230,8 @@ public class DatabaseManager: @unchecked Sendable
             }
             #endif
             
+            Self.moveOfficialSource(in: context)
+
             let altStoreSource: Source
             
             if let source = Source.first(satisfying: NSPredicate(format: "%K == %@", #keyPath(Source.identifier), Source.altStoreIdentifier), in: context)

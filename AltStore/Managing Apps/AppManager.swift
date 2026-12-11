@@ -465,6 +465,18 @@ final class AppManager: ObservableObject, @unchecked Sendable
                         UIApplication.shared.open(installedApp.openAppURL)
                     }
                 }
+                #if os(iOS)
+                if case .success(let installedApp) = result,
+                   installedApp.bundleIdentifier != StoreApp.altstoreAppID,
+                   !UserDefaults.standard.hasCelebratedFirstInstall {
+                    let name = installedApp.name
+                    UserDefaults.standard.hasCelebratedFirstInstall = true
+                    Task { @MainActor in
+                        Celebration.show(title: NSLocalizedString("Your first app!", comment: ""),
+                                         message: String(format: NSLocalizedString("%@ is installed. SideStore keeps it signed, just refresh before it expires.", comment: ""), name))
+                    }
+                }
+                #endif
                 completionHandler(result)
             }
         )
@@ -535,6 +547,9 @@ final class AppManager: ObservableObject, @unchecked Sendable
             completionHandler(.failure(OperationError.invalidParameters("Make sure we never accidentally 'update' to already installed app.")))
             return Progress.discreteProgress(totalUnitCount: 1)
         }
+        #if os(iOS)
+        VersionBackups.archiveBeforeUpdate(installedApp)
+        #endif
         let pipelineHandler = self.makePipelineHandler(presentingViewController: presentingViewController)
         let dbContext = self.getValidDbContext()
         let group = self.pipelineRunner.performSingleOperation(
