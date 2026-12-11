@@ -36,11 +36,11 @@ final class PatchInfoPlistOperation: BasePipelineOperation<InstallAppOperationCo
             }
             
             let bundledEntitlementsURL = bundle.fileURL.appendingPathComponent(IPAEntitlementsFile.name)
-            if let data = try? Data(contentsOf: bundledEntitlementsURL),
-               let bundled = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
+            if FileManager.default.fileExists(atPath: bundledEntitlementsURL.path),
+               let bundled = try? InfoPlistParser(plistURL: bundledEntitlementsURL) {
                 try? FileManager.default.removeItem(at: bundledEntitlementsURL)
                 if self.context.customEntitlementsByBundleID[bundle.bundleIdentifier] == nil {
-                    self.context.customEntitlementsByBundleID[bundle.bundleIdentifier] = bundled.compactMapValues { $0 as? any Sendable }
+                    self.context.customEntitlementsByBundleID[bundle.bundleIdentifier] = bundled.rawDictionary
                 }
             }
 

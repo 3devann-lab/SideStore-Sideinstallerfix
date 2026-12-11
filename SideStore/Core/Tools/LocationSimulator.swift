@@ -6,6 +6,7 @@
 import Foundation
 import Darwin
 import Minimuxer
+import MinimuxerCommon
 #if canImport(IDevice)
 import IDevice
 #endif
