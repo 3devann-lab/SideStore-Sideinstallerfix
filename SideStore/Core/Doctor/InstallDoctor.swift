@@ -151,7 +151,7 @@ final class InstallDoctor {
                             explanation: explanation, fixes: fixes, action: action, canFix: source != nil && !fixes.isEmpty)
         }
 
-        if case DeveloperPortalError.maximumAppIDLimitReached = error {
+        if let portalError = error as? DeveloperPortalError, case .maximumAppIDLimitReached = portalError {
             return make(NSLocalizedString("Out of App IDs", comment: ""),
                         NSLocalizedString("Free Apple IDs can create 10 App IDs a week and each extension uses one. Removing the extensions usually lets it install now. You can also sign it with your own certificate.", comment: ""),
                         [.removeExtensions], .appIDs)
@@ -193,7 +193,7 @@ final class InstallDoctor {
             return make(NSLocalizedString("Not enough storage", comment: ""),
                         NSLocalizedString("Free up space on your iPhone, then try again.", comment: ""), [], .retry)
         }
-        if case OperationError.notAuthenticated = error {
+        if let operationError = error as? OperationError, operationError == .notAuthenticated {
             return make(NSLocalizedString("Not signed in", comment: ""), NSLocalizedString("Sign in with your Apple ID in Settings, then try again.", comment: ""), [], .signIn)
         }
         if let operationError = error as? OperationError {
