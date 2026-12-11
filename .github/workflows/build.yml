@@ -5,7 +5,11 @@ on:
     paths-ignore:
       - '**.md'
       - 'LICENSE'
+      - 'SideStore.ipa'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 concurrency:
   group: build-${{ github.ref }}
@@ -40,7 +44,8 @@ jobs:
         run: |
           MARKETING_VERSION=$(python3 scripts/ci/workflow.py get-marketing-version)
           SHORT_COMMIT=$(git rev-parse --short HEAD)
-          NORMALIZED_VERSION="${MARKETING_VERSION}+${SHORT_COMMIT}"
+          BASE=$(echo "$MARKETING_VERSION" | cut -d. -f1-2)
+          NORMALIZED_VERSION="${BASE}.${{ github.run_number }}+${SHORT_COMMIT}"
           python3 scripts/ci/workflow.py set-marketing-version "$NORMALIZED_VERSION"
           echo "MARKETING_VERSION=$NORMALIZED_VERSION" | tee -a $GITHUB_ENV
 
@@ -64,3 +69,27 @@ jobs:
         with:
           name: SideStore-${{ env.MARKETING_VERSION }}-dSYMs.zip
           path: SideStore.dSYMs.zip
+
+      - name: Publish update
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          cp "SideStore-${MARKETING_VERSION}.ipa" SideStore.ipa
+          NOTES=$(printf '%s' "$COMMIT_MESSAGE" | grep -v -E '^(Co-Authored-By|Claude-Session):')
+          python3 scripts/ci/make_source.py \
+            --ipa SideStore.ipa \
+            --download-url "https://github.com/${REPO}/releases/download/${TAG}/SideStore.ipa" \
+            --repo "$REPO" \
+            --notes "$NOTES" \
+            --out source.json
+          printf '%s\n' "$NOTES" > notes.md
+          gh release create "$TAG" SideStore.ipa source.json \
+            --repo "$REPO" \
+            --target "$GITHUB_SHA" \
+            --title "SideStore ${MARKETING_VERSION}" \
+            --notes-file notes.md \
+            --latest

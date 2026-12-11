@@ -621,6 +621,7 @@ private extension SettingsViewController
         //     let isHidden = !(UserDefaults.standard.isCowExploitSupported && UserDefaults.standard.isDebugModeEnabled)
         //     return isHidden
             
+        case .betaTesting: return true
         default: return false
         }
     }

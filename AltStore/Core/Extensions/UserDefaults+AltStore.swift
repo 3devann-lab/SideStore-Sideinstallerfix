@@ -248,8 +248,8 @@ public extension UserDefaults
         set { self.set(newValue, forKey: #function) }
     }
     @objc var isBetaUpdatesEnabled: Bool {
-        get { self.bool(forKey: #function) }
-        set { self.set(newValue, forKey: #function) }
+        get { false }
+        set { self.set(false, forKey: #function) }
     }
     @objc var customizeInfoPlist: Bool {
         get { self.bool(forKey: #function) }
