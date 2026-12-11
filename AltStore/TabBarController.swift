@@ -84,11 +84,16 @@ final class TabBarController: UITabBarController
             },
             onOpenSettings: { [weak self] in self?.switchTo(self?.settingsNavigationController) },
             onOpenMyApps: { [weak self] in self?.switchTo(self?.myAppsNavigationController) },
-            onOpenAppIDs: { [weak self] in self?.switchTo(self?.myAppsNavigationController) }
+            onOpenAppIDs: { [weak self] in ToolsPresenter.present(AppIDManagerView(), from: self) },
+            onOpenTools: { [weak self] in ToolsPresenter.present(ToolsView(), from: self) },
+            onOpenTroubleshooter: { [weak self] in ToolsPresenter.present(TroubleshooterView(), from: self) }
         )
         let homeController = UIHostingController(rootView: homeView)
         homeController.title = NSLocalizedString("Home", comment: "")
         homeController.navigationItem.largeTitleDisplayMode = .always
+        homeController.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            image: UIImage(systemName: "wrench.and.screwdriver.fill"),
+            primaryAction: UIAction { [weak self] _ in ToolsPresenter.present(ToolsView(), from: self) })
         homeController.view.backgroundColor = .systemBackground
         newsNavigationController.setViewControllers([homeController], animated: false)
         newsNavigationController.tabBarItem = UITabBarItem(title: NSLocalizedString("Home", comment: ""),

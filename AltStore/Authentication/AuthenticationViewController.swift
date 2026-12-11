@@ -200,6 +200,15 @@ private extension AuthenticationViewController
         self.screenModel.onSubmit = { [weak self] emailAddress, password in
             self?.signIn(emailAddress: emailAddress, password: password)
         }
+
+        if let pending = SavedAccounts.pendingSwitch {
+            SavedAccounts.pendingSwitch = nil
+            self.screenModel.appleID = pending.appleID
+            self.screenModel.password = pending.password
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.screenModel.submit()
+            }
+        }
     }
     #endif
 

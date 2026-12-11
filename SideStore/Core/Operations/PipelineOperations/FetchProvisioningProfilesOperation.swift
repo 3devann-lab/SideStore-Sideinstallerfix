@@ -67,6 +67,30 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
         
         self.setProgress(50)
         self.debugLog("[FetchProvisioningProfiles] Preparing profiles for \(appExtensions.count) app extensions...")
+        do {
+            try await self.fetchExtensionProfiles(appExtensions, targetAppBundle: targetAppBundle, effectiveBundleId: effectiveBundleId, team: team, into: &profiles)
+        } catch let error where Self.isAppIDLimitError(error) && UserDefaults.standard.appIDLimitFallbackToMainProfile {
+            self.debugLog("[FetchProvisioningProfiles] App ID limit hit for extensions, signing them with the main profile instead.")
+            self.context.useMainProfile = true
+            profiles = [effectiveBundleId: profile]
+        }
+
+        self.setProgress(100)
+        self.debugLog("[FetchProvisioningProfiles] Total profiles prepared: \(profiles.count) -> keys: \(Array(profiles.keys))")
+        return profiles
+    }
+
+    static func isAppIDLimitError(_ error: Error) -> Bool {
+        if case DeveloperPortalError.maximumAppIDLimitReached = error { return true }
+        let text = (error as NSError).localizedDescription.lowercased()
+        return text.contains("maximum app id") || text.contains("app id limit")
+    }
+
+    private func fetchExtensionProfiles(_ appExtensions: Set<ALTApplication>,
+                                        targetAppBundle: ALTApplication,
+                                        effectiveBundleId: String,
+                                        team: ALTTeam,
+                                        into profiles: inout [String: ALTProvisioningProfile]) async throws {
         try await withThrowingTaskGroup(of: (String, ALTProvisioningProfile).self) { group in
             for appExtension in appExtensions {
                 group.addTask {
@@ -95,9 +119,6 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
                 }
             }
         }
-        
-        self.debugLog("[FetchProvisioningProfiles] Total profiles prepared: \(profiles.count) -> keys: \(Array(profiles.keys))")
-        return profiles
     }
 
 
@@ -146,6 +167,8 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
         let parentID: String
         if let preferredBundleID = await self.getPreferredBundleID(for: targetAppBundle, team: team) {
             parentID = preferredBundleID
+        } else if let existingBundleID = await self.existingPortalBundleID(team: team) {
+            parentID = existingBundleID
         } else if self.context.appendTeamID {
             parentID = "\(self.context.targetBundleIdentifier).\(team.identifier)"
         } else {
@@ -193,6 +216,40 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
 
 
 private extension FetchProvisioningProfilesOperation{
+
+    func portalAppIDs(team: ALTTeam) async throws -> [ALTAppID] {
+        try await TaskChainCoalescer.shared.coalesce(key: "fetch_app_ids_\(team.identifier)") {
+            if let cachedAppIDs = self.context.sharedContext.appIDs {
+                return cachedAppIDs
+            }
+            let fetchedAppIDs = try await DeveloperPortalProxy.shared.fetchAppIDs(for: team)
+            self.context.sharedContext.appIDs = fetchedAppIDs
+            return fetchedAppIDs
+        }
+    }
+
+    func existingPortalBundleID(team: ALTTeam) async -> String? {
+        let target = self.context.targetBundleIdentifier
+        let resignedID: String? = await DatabaseManager.shared.persistentContainer.performBackgroundTask { context in
+            let predicate = NSPredicate(
+                format: "(%K == %@) OR (%K == %@) OR (%K == %@)",
+                #keyPath(InstalledApp.customBundleIdentifier), target,
+                #keyPath(InstalledApp.resignedBundleIdentifier), target,
+                #keyPath(InstalledApp.bundleIdentifier), target
+            )
+            return InstalledApp.first(satisfying: predicate, in: context)?.resignedBundleIdentifier
+        }
+        guard let appIDs = try? await self.portalAppIDs(team: team) else { return nil }
+        var candidates = [String]()
+        if let resignedID { candidates.append(resignedID) }
+        candidates.append(target)
+        candidates.append("\(target).\(team.identifier)")
+        for candidate in candidates where appIDs.contains(where: { $0.bundleIdentifier.lowercased() == candidate.lowercased() }) {
+            self.debugLog("[FetchProvisioningProfiles] Reusing existing App ID \(candidate) instead of registering a new one.")
+            return candidate
+        }
+        return nil
+    }
         
     func registerAppID(for targetAppBundle: ALTApplication,
                                name: String,

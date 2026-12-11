@@ -25,6 +25,8 @@ struct FolderView: View {
     @State private var showImporter = false
     @State private var previewURL: URL?
     @State private var pendingDelete: FileEntry?
+    @State private var hexURL: URL?
+    @State private var showBatch = false
 
     init(url: URL, title: String? = nil) {
         self.title = title ?? url.lastPathComponent
@@ -63,12 +65,20 @@ struct FolderView: View {
             if let message = model.busyMessage {
                 busyOverlay(message)
             }
+
+            NavigationLink(isActive: Binding(get: { hexURL != nil }, set: { if !$0 { hexURL = nil } })) {
+                if let hexURL { HexViewerView(url: hexURL) }
+            } label: { EmptyView() }
         }
         .navigationTitle(title)
         .searchable(text: $searchText)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) { addMenu }
         }
+    }
+
+    private var ipaURLs: [URL] {
+        model.entries.filter { $0.kind == .ipa }.map(\.url)
     }
 
     private var previewBinding: Binding<PreviewItem?> {
@@ -90,6 +100,9 @@ struct FolderView: View {
             }
             .sheet(item: previewBinding) { item in
                 QuickLookPreview(url: item.url).ignoresSafeArea()
+            }
+            .fullScreenCover(isPresented: $showBatch) {
+                BatchInstallView(urls: ipaURLs) { showBatch = false }
             }
         let confirmed = imported
             .confirmationDialog(NSLocalizedString("Delete this item?", comment: ""), isPresented: deleteBinding,
@@ -122,6 +135,11 @@ struct FolderView: View {
                                action: NSLocalizedString("Create", comment: "")) { model.createTextFile(named: $0) }
             } label: {
                 Label(NSLocalizedString("New Text File", comment: ""), systemImage: "doc.badge.plus")
+            }
+            if ipaURLs.count > 1 {
+                SwiftUI.Button { showBatch = true } label: {
+                    Label(String(format: NSLocalizedString("Install Several IPAs (%d)", comment: ""), ipaURLs.count), systemImage: "square.stack.3d.down.right")
+                }
             }
             Picker(NSLocalizedString("Sort By", comment: ""), selection: $model.sort) {
                 ForEach(FileSort.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -211,6 +229,16 @@ struct FolderView: View {
         if !entry.isDirectory && entry.kind != .text && entry.kind != .plist {
             SwiftUI.Button { previewURL = entry.url } label: {
                 Label(NSLocalizedString("Quick Look", comment: ""), systemImage: "eye")
+            }
+        }
+        if !entry.isDirectory {
+            SwiftUI.Button { hexURL = entry.url } label: {
+                Label(NSLocalizedString("Hex View", comment: ""), systemImage: "number.square")
+            }
+        }
+        if entry.kind == .ipa && ipaURLs.count > 1 {
+            SwiftUI.Button { showBatch = true } label: {
+                Label(NSLocalizedString("Install Several…", comment: ""), systemImage: "square.stack.3d.down.right")
             }
         }
         SwiftUI.Button {

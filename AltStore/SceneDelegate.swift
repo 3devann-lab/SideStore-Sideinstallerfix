@@ -63,6 +63,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
                 await WidgetDataManager.publishCurrentInstalledAppsIfNeeded(in: DatabaseManager.shared.viewContext)
             }
         }
+
+        #if os(iOS)
+        SmartRefresh.scheduleCheck()
+        #endif
     }
 
     func sceneDidEnterBackground(_ scene: UIScene)

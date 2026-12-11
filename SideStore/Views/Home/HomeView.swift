@@ -52,6 +52,7 @@ final class HomeStatusModel: ObservableObject {
     @Published var readyLevel: StatusLevel = .unknown
     @Published var isChecking = false
     @Published var lastChecked: Date?
+    @Published var tunnelOff = false
 
     private struct ConnectionSnapshot: Sendable {
         let tunnelUp: Bool
@@ -87,6 +88,7 @@ final class HomeStatusModel: ObservableObject {
         }.value
 
         items = [connectionItem(snapshot)] + makeLocalItems()
+        tunnelOff = ConnectionConfig.shared.useLocalVPN && !snapshot.tunnelUp && !snapshot.reachable
 
         let problems = items.filter { $0.level == .bad }
         if snapshot.ready && problems.isEmpty {
@@ -225,6 +227,8 @@ struct HomeView: View {
     var onOpenSettings: () -> Void = {}
     var onOpenMyApps: () -> Void = {}
     var onOpenAppIDs: () -> Void = {}
+    var onOpenTools: () -> Void = {}
+    var onOpenTroubleshooter: () -> Void = {}
 
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 14)]
 
@@ -233,13 +237,17 @@ struct HomeView: View {
          onOpenHealthCheck: @escaping () -> Void = {},
          onOpenSettings: @escaping () -> Void = {},
          onOpenMyApps: @escaping () -> Void = {},
-         onOpenAppIDs: @escaping () -> Void = {}) {
+         onOpenAppIDs: @escaping () -> Void = {},
+         onOpenTools: @escaping () -> Void = {},
+         onOpenTroubleshooter: @escaping () -> Void = {}) {
         self.onOpenSources = onOpenSources
         self.onOpenNews = onOpenNews
         self.onOpenHealthCheck = onOpenHealthCheck
         self.onOpenSettings = onOpenSettings
         self.onOpenMyApps = onOpenMyApps
         self.onOpenAppIDs = onOpenAppIDs
+        self.onOpenTools = onOpenTools
+        self.onOpenTroubleshooter = onOpenTroubleshooter
     }
 
     var body: some View {
@@ -248,6 +256,12 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     heroCard
+
+                    if model.tunnelOff {
+                        wireGuardBanner
+                    }
+
+                    toolsCard
 
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(model.items) { item in
@@ -321,6 +335,58 @@ struct HomeView: View {
         .padding(18)
         .glassCard(cornerRadius: 26, tint: model.readyLevel == .unknown ? nil : model.readyLevel.color)
         .animation(.easeInOut, value: model.readyTitle)
+    }
+
+    private var wireGuardBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(NSLocalizedString("WireGuard tunnel is off", comment: ""), systemImage: "exclamationmark.shield.fill")
+                .font(.headline)
+                .foregroundColor(.orange)
+            Text(NSLocalizedString("SideStore needs the SideStore tunnel on in WireGuard to install and refresh apps.", comment: ""))
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+            HStack(spacing: 10) {
+                SwiftUI.Button {
+                    Task { @MainActor in
+                        if let url = URL(string: "wireguard://"), await UIApplication.shared.open(url) { return }
+                        if let url = URL(string: "https://apps.apple.com/app/wireguard/id1441195209") { await UIApplication.shared.open(url) }
+                    }
+                } label: {
+                    Label(NSLocalizedString("Open WireGuard", comment: ""), systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
+                }
+                .glassButton(prominent: true, tint: .orange)
+                SwiftUI.Button(action: onOpenTroubleshooter) {
+                    Label(NSLocalizedString("Help", comment: ""), systemImage: "stethoscope").frame(maxWidth: .infinity)
+                }
+                .glassButton()
+            }
+        }
+        .padding(16)
+        .glassCard(cornerRadius: 22, tint: .orange)
+    }
+
+    private var toolsCard: some View {
+        SwiftUI.Button(action: onOpenTools) {
+            HStack(spacing: 14) {
+                Image(systemName: "wrench.and.screwdriver.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 48, height: 48)
+                    .background(Color.sideStorePrimary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(NSLocalizedString("Tools", comment: "")).font(.headline)
+                    Text(NSLocalizedString("Location, pairing, JIT, App IDs, clones, troubleshooter", comment: ""))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundColor(.secondary)
+            }
+            .padding(16)
+            .glassCard(cornerRadius: 22, tint: .sideStorePrimary)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private func tile(_ item: StatusItem) -> some View {

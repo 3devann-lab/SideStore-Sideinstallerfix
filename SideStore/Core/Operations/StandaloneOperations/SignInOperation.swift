@@ -172,6 +172,7 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
                 AuthManager.shared.xcodeToken = session.authToken
                 AuthManager.shared.currentAppleID = appleID
                 AuthManager.shared.password = password
+                SavedAccounts.remember(appleID: appleID, password: password, name: account.name)
 
                 return (account, session)
             } catch {

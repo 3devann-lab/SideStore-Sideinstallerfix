@@ -57,13 +57,21 @@ final class IPAEditorModel: ObservableObject {
     @Published var hasWatchApp = false
     @Published var hasSupportedDevices = false
     @Published var urlSchemeCount = 0
+    @Published var entitlementKeys: [String] = []
+    @Published var entitlementsEdited = false
+    @Published var pendingInjections: [URL] = []
+    @Published var injectionReport: InjectionReport?
+    @Published var linkedTweakLibraries: [String] = []
 
     private(set) var original = IPAOptions()
     private(set) var workDirectory: URL?
     private(set) var appURL: URL?
 
-    init(ipaURL: URL) {
+    let makeCloneOnLoad: Bool
+
+    init(ipaURL: URL, makeClone: Bool = false) {
         self.ipaURL = ipaURL
+        self.makeCloneOnLoad = makeClone
     }
 
     deinit {
@@ -74,7 +82,63 @@ final class IPAEditorModel: ObservableObject {
 
     var infoPlistURL: URL? { appURL?.appendingPathComponent("Info.plist") }
 
-    var hasChanges: Bool { options != original || newIcon != nil }
+    var hasChanges: Bool {
+        options != original || newIcon != nil || entitlementsEdited || !pendingInjections.isEmpty
+    }
+
+    var prepareEntitlementsURLAvailable: Bool { appURL != nil }
+
+    var entitlementsFileURL: URL? { appURL?.appendingPathComponent(IPAEntitlementsFile.name) }
+
+    func prepareEntitlementsFile() -> URL? {
+        guard let appURL, let fileURL = entitlementsFileURL else { return nil }
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            let current = ALTApplication(fileURL: appURL)?.entitlements ?? [:]
+            let plist = current.mapValues { $0 as Any }
+            guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else { return nil }
+            try? data.write(to: fileURL, options: .atomic)
+        }
+        return fileURL
+    }
+
+    func readEntitlements() {
+        guard let appURL else { return }
+        if let fileURL = entitlementsFileURL, let parsed = Self.readPlist(fileURL) {
+            entitlementKeys = parsed.plist.keys.sorted()
+        } else {
+            entitlementKeys = (ALTApplication(fileURL: appURL)?.entitlements ?? [:]).keys.sorted()
+        }
+        let executable = (Self.readPlist(appURL.appendingPathComponent("Info.plist"))?.plist["CFBundleExecutable"] as? String) ?? ""
+        let libraries = MachOInjector.linkedLibraries(of: appURL.appendingPathComponent(executable))
+        linkedTweakLibraries = libraries.filter { $0.hasPrefix("@rpath/") || $0.hasPrefix("@executable_path/") }
+            .map { ($0 as NSString).lastPathComponent }
+    }
+
+    func addInjections(_ urls: [URL]) {
+        guard let workDirectory else { return }
+        let staging = workDirectory.deletingLastPathComponent().appendingPathComponent(workDirectory.lastPathComponent + "-inject", isDirectory: true)
+        try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let destination = staging.appendingPathComponent(url.lastPathComponent)
+            try? FileManager.default.removeItem(at: destination)
+            do {
+                try FileManager.default.copyItem(at: url, to: destination)
+                if !pendingInjections.contains(destination) { pendingInjections.append(destination) }
+            } catch {
+                saveError = error.localizedDescription
+            }
+        }
+    }
+
+    func prepareClone() {
+        let base = original.bundleID.isEmpty ? "com.sidestore.clone" : original.bundleID
+        let suffix = String(UUID().uuidString.prefix(4)).lowercased()
+        options.bundleID = "\(base).clone\(suffix)"
+        options.name = original.name + " 2"
+        options.overwriteOriginal = false
+    }
 
     func load() async {
         guard workDirectory == nil else { return }
@@ -105,6 +169,8 @@ final class IPAEditorModel: ObservableObject {
             appURL = app
             do {
                 try readInfo()
+                readEntitlements()
+                if makeCloneOnLoad { prepareClone() }
                 appSize = await Task.detached { FileOps.directorySize(app) }.value
             } catch {
                 loadError = error.localizedDescription
@@ -205,6 +271,14 @@ final class IPAEditorModel: ObservableObject {
             let data = try PropertyListSerialization.data(fromPropertyList: info, format: format, options: 0)
             try data.write(to: infoURL, options: .atomic)
 
+            let injections = pendingInjections
+            if !injections.isEmpty {
+                injectionReport = try await Task.detached(priority: .userInitiated) {
+                    try MachOInjector.inject(injections, into: appURL)
+                }.value
+                pendingInjections = []
+            }
+
             let newID = opts.bundleID
             let removeExtensions = opts.removeExtensions
             let removeWatch = opts.removeWatchApp
@@ -239,7 +313,9 @@ final class IPAEditorModel: ObservableObject {
             }.value
 
             newIcon = nil
+            entitlementsEdited = false
             try readInfo()
+            readEntitlements()
             savedURL = destination
         } catch {
             saveError = error.localizedDescription
@@ -342,15 +418,42 @@ final class IPAEditorModel: ObservableObject {
     }
 }
 
+struct CropTarget: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+
+private struct LazyEntitlementsEditor: View {
+    @ObservedObject var model: IPAEditorModel
+
+    var body: some View {
+        if let url = model.prepareEntitlementsFile() {
+            TextFileEditorView(url: url, onSave: {
+                model.entitlementsEdited = true
+                model.readEntitlements()
+            })
+        } else {
+            Text(NSLocalizedString("The entitlements couldn't be read.", comment: ""))
+        }
+    }
+}
+
 struct IPAEditorView: View {
     @StateObject private var model: IPAEditorModel
     @State private var showIconPicker = false
+    @State private var showInjectPicker = false
+    @State private var cropImage: CropTarget?
 
-    init(ipaURL: URL) {
-        _model = StateObject(wrappedValue: IPAEditorModel(ipaURL: ipaURL))
+    init(ipaURL: URL, makeClone: Bool = false) {
+        _model = StateObject(wrappedValue: IPAEditorModel(ipaURL: ipaURL, makeClone: makeClone))
     }
 
     var body: some View {
+        pickers(screen)
+            .task { await model.load() }
+    }
+
+    private var screen: some View {
         ZStack {
             SideStoreBackground()
 
@@ -390,15 +493,29 @@ struct IPAEditorView: View {
                 .disabled(!model.hasChanges || model.isSaving || model.isLoading)
             }
         }
-        .task { await model.load() }
+    }
+
+    private func pickers<Content: View>(_ content: Content) -> some View {
+        content
         .fileImporter(isPresented: $showIconPicker, allowedContentTypes: [.image]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             if let data = try? Data(contentsOf: url), let image = UIImage(data: data) {
-                model.newIcon = image
+                cropImage = CropTarget(image: image)
             }
         }
+        .sheet(item: $cropImage) { target in
+            IconCropView(image: target.image, onDone: { cropped in
+                model.newIcon = cropped
+                cropImage = nil
+            }, onCancel: { cropImage = nil })
+        }
+        .background(
+            Color.clear.fileImporter(isPresented: $showInjectPicker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { model.addInjections(urls) }
+            }
+        )
         .alert(NSLocalizedString("Couldn't Save IPA", comment: ""),
                isPresented: Binding(get: { model.saveError != nil }, set: { if !$0 { model.saveError = nil } })) {
             SwiftUI.Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
@@ -423,6 +540,15 @@ struct IPAEditorView: View {
                     field(NSLocalizedString("Build", comment: ""), text: $model.options.build, keyboard: .numbersAndPunctuation)
                     field(NSLocalizedString("Minimum iOS", comment: ""), text: $model.options.minimumOS, keyboard: .decimalPad)
                 }
+
+                SwiftUI.Button { model.prepareClone() } label: {
+                    Label(NSLocalizedString("Make a Clone (new bundle ID)", comment: ""), systemImage: "square.on.square")
+                        .frame(maxWidth: .infinity)
+                }
+                .glassButton()
+
+                entitlementsSection
+                injectionSection
 
                 section(NSLocalizedString("Tweaks", comment: ""), icon: "slider.horizontal.3") {
                     toggle(NSLocalizedString("File sharing in Files app", comment: ""), isOn: $model.options.fileSharing)
@@ -472,6 +598,66 @@ struct IPAEditorView: View {
             .padding(16)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var entitlementsSection: some View {
+        section(NSLocalizedString("Entitlements", comment: ""), icon: "checkmark.shield.fill") {
+            if model.entitlementKeys.isEmpty {
+                Text(NSLocalizedString("The app binary has no entitlements.", comment: ""))
+                    .font(.footnote).foregroundColor(.secondary)
+            }
+            ForEach(model.entitlementKeys, id: \.self) { key in
+                Text(key)
+                    .font(.caption.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if model.prepareEntitlementsURLAvailable {
+                NavigationLink(destination: LazyEntitlementsEditor(model: model)) {
+                    linkLabel(NSLocalizedString("Edit Entitlements", comment: ""), icon: "pencil")
+                }
+                .buttonStyle(.plain)
+            }
+            Text(NSLocalizedString("SideStore applies these when it signs the app. Free accounts only get entitlements Apple allows for them (app groups, keychain, increased memory and a few more); others are dropped.", comment: ""))
+                .font(.caption2).foregroundColor(.secondary)
+        }
+    }
+
+    private var injectionSection: some View {
+        section(NSLocalizedString("Inject Tweaks", comment: ""), icon: "syringe.fill") {
+            ForEach(model.pendingInjections, id: \.self) { url in
+                HStack {
+                    Label(url.lastPathComponent, systemImage: "shippingbox")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                    Spacer()
+                    SwiftUI.Button(role: .destructive) {
+                        model.pendingInjections.removeAll { $0 == url }
+                    } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                }
+            }
+            if !model.linkedTweakLibraries.isEmpty {
+                Text(String(format: NSLocalizedString("Already loads: %@", comment: ""), model.linkedTweakLibraries.joined(separator: ", ")))
+                    .font(.caption2).foregroundColor(.secondary)
+            }
+            if let report = model.injectionReport {
+                if !report.injected.isEmpty {
+                    Label(String(format: NSLocalizedString("Injected %@", comment: ""), report.injected.joined(separator: ", ")), systemImage: "checkmark.circle.fill")
+                        .font(.caption).foregroundColor(.green)
+                }
+                if !report.needsSubstrate.isEmpty {
+                    Label(String(format: NSLocalizedString("%@ needs CydiaSubstrate. Also inject a CydiaSubstrate.framework (for example ElleKit's) or the app will crash on launch.", comment: ""), report.needsSubstrate.joined(separator: ", ")), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundColor(.orange)
+                }
+            }
+            SwiftUI.Button { showInjectPicker = true } label: {
+                Label(NSLocalizedString("Add .dylib, .framework or .deb", comment: ""), systemImage: "plus.circle").frame(maxWidth: .infinity)
+            }
+            .glassButton()
+            Text(NSLocalizedString("Tweaks are added to Frameworks and loaded at launch. Tweaks built for jailbreaks may need CydiaSubstrate and can crash; .deb files with zstd or bzip2 compression aren't supported. Keep the original IPA in case a tweak breaks the app.", comment: ""))
+                .font(.caption2).foregroundColor(.secondary)
         }
     }
 
