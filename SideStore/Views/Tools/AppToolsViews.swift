@@ -31,51 +31,6 @@ private struct InstalledAppRow: View {
     }
 }
 
-struct JITToolView: View {
-    @State private var apps: [InstalledApp] = []
-    @State private var busyID: String?
-    @State private var message: String?
-
-    init() {}
-
-    var body: some View {
-        ToolScreen(NSLocalizedString("JIT", comment: "")) {
-            Text(NSLocalizedString("Tap an app to launch it with JIT. Keep the WireGuard tunnel on. SideStore mounts the Developer Disk Image if needed.", comment: ""))
-                .font(.footnote)
-                .foregroundColor(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(apps.filter { $0.bundleIdentifier != StoreApp.altstoreAppID }, id: \.objectID) { app in
-                SwiftUI.Button { enable(app) } label: {
-                    InstalledAppRow(app: app, detail: busyID == app.bundleIdentifier ? NSLocalizedString("Enabling…", comment: "") : app.resignedBundleIdentifier)
-                }
-                .buttonStyle(.plain)
-                .disabled(busyID != nil)
-            }
-        }
-        .onAppear { apps = InstalledApp.fetchActiveApps(in: DatabaseManager.shared.viewContext) }
-        .alert(NSLocalizedString("JIT", comment: ""),
-               isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            SwiftUI.Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
-        } message: {
-            Text(message ?? "")
-        }
-    }
-
-    private func enable(_ app: InstalledApp) {
-        busyID = app.bundleIdentifier
-        let name = app.name
-        AppManager.shared.enableJIT(for: app) { result in
-            DispatchQueue.main.async {
-                busyID = nil
-                switch result {
-                case .success: message = String(format: NSLocalizedString("JIT is on for %@.", comment: ""), name)
-                case .failure(let error): message = error.localizedDescription
-                }
-            }
-        }
-    }
-}
-
 struct CloneAppView: View {
     @State private var apps: [InstalledApp] = []
     @State private var busyID: String?

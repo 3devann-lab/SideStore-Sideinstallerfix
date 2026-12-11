@@ -399,6 +399,8 @@ public extension InstalledApp
         var installedApps = InstalledApp.all(satisfying: predicate,
                                              sortedBy: [NSSortDescriptor(keyPath: \InstalledApp.expirationDate, ascending: true)],
                                              in: context)
+        let certificateManaged = Set(CertificateSigner.shared.signedApps.filter(\.isSideStoreApp).map(\.bundleID))
+        installedApps.removeAll { certificateManaged.contains($0.resignedBundleIdentifier) }
         
         if let altStoreApp = InstalledApp.fetchAltStore(in: context)
         {
@@ -439,6 +441,8 @@ public extension InstalledApp
         var installedApps = InstalledApp.all(satisfying: predicate,
                                              sortedBy: [NSSortDescriptor(keyPath: \InstalledApp.expirationDate, ascending: true)],
                                              in: context)
+        let certificateManaged = Set(CertificateSigner.shared.signedApps.filter(\.isSideStoreApp).map(\.bundleID))
+        installedApps.removeAll { certificateManaged.contains($0.resignedBundleIdentifier) }
         
         if let altStoreApp = InstalledApp.fetchAltStore(in: context), altStoreApp.refreshedDate < date
         {

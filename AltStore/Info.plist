@@ -227,6 +227,10 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>SideStore uses Face ID to unlock when App Lock is on.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

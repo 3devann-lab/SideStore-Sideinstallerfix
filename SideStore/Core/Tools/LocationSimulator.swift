@@ -105,6 +105,7 @@ final class LocationSimulator: @unchecked Sendable {
             }
             self.isActive = true
         }
+        SideloadStats.shared.record(.location)
         await MainActor.run {
             if !BackgroundAudioService.shared.isRunning {
                 self.startedAudio = BackgroundAudioService.shared.start()

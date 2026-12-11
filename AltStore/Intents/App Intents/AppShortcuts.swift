@@ -29,6 +29,13 @@ public struct ShortcutsProvider: AppShortcutsProvider
                     ],
                     shortTitle: "Install IPA",
                     systemImageName: "square.and.arrow.down")
+
+        AppShortcut(intent: RunScriptIntent(),
+                    phrases: [
+                        "Run a \(.applicationName) script",
+                    ],
+                    shortTitle: "Run Script",
+                    systemImageName: "curlybraces")
     }
     
     public static var shortcutTileColor: ShortcutTileColor {

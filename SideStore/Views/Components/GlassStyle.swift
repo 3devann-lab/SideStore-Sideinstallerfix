@@ -7,7 +7,7 @@ import SwiftUI
 import UIKit
 
 extension Color {
-    static let sideStorePrimary = Color(UIColor.altPrimary)
+    static var sideStorePrimary: Color { Color(UIColor.altPrimary) }
 }
 
 struct GlassCardModifier: ViewModifier {
@@ -60,7 +60,34 @@ extension View {
 }
 
 struct SideStoreBackground: View {
+    #if os(iOS)
+    @ObservedObject private var style = ThemeStyle.shared
+    #endif
+
     var body: some View {
+        #if os(iOS)
+        switch style.backdrop {
+        case .midnight:
+            ZStack {
+                Color.black
+                Circle()
+                    .fill(Color.sideStorePrimary.opacity(0.18))
+                    .frame(width: 360, height: 360)
+                    .blur(radius: 120)
+                    .offset(x: 150, y: -300)
+            }
+            .ignoresSafeArea()
+        case .mono:
+            Color(UIColor.systemGroupedBackground).ignoresSafeArea()
+        case .aurora:
+            aurora(secondary: style.themeID == "custom" ? .sideStorePrimary : style.secondary)
+        }
+        #else
+        aurora(secondary: .sideStorePrimary)
+        #endif
+    }
+
+    private func aurora(secondary: Color) -> some View {
         ZStack {
             Color(UIColor.systemBackground)
             LinearGradient(colors: [Color.sideStorePrimary.opacity(0.35), Color.sideStorePrimary.opacity(0.05), .clear],
@@ -70,6 +97,11 @@ struct SideStoreBackground: View {
                 .frame(width: 320, height: 320)
                 .blur(radius: 90)
                 .offset(x: 140, y: -260)
+            Circle()
+                .fill(secondary.opacity(0.18))
+                .frame(width: 280, height: 280)
+                .blur(radius: 100)
+                .offset(x: -150, y: 320)
         }
         .ignoresSafeArea()
     }

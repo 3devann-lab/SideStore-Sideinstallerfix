@@ -470,7 +470,11 @@ private extension MyAppsViewController
         let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<InstalledApp, UIImage>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
         dataSource.cellIdentifierHandler = { _ in "AppCell" }
         dataSource.cellConfigurationHandler = { (cell, installedApp, indexPath) in
+            #if os(iOS)
+            let tintColor = installedApp.storeApp?.tintColor ?? IconColorCache.shared.cachedColor(for: installedApp.bundleIdentifier) ?? .altPrimary
+            #else
             let tintColor = installedApp.storeApp?.tintColor ?? .altPrimary
+            #endif
             
             let cell = cell as! InstalledAppCollectionViewCell
             cell.layoutMargins.left = self.view.layoutMargins.left
@@ -543,10 +547,20 @@ private extension MyAppsViewController
         dataSource.prefetchHandler = { (item, indexPath) in
             return try await item.loadIcon()
         }
-        dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
+        dataSource.prefetchCompletionHandler = { [weak dataSource] (cell, image, indexPath, error) in
             let cell = cell as! InstalledAppCollectionViewCell
             cell.bannerView.iconImageView.image = image
             cell.bannerView.iconImageView.isIndicatingActivity = false
+            #if os(iOS)
+            if let image, let bundleID = cell.bundleIdentifier,
+               IconColorCache.shared.cachedColor(for: bundleID) == nil,
+               let app = dataSource?.fetchedResultsController.fetchedObjects?.first(where: { $0.bundleIdentifier == bundleID }),
+               app.storeApp?.tintColor == nil
+            {
+                let color = IconColorCache.shared.color(for: image, key: bundleID)
+                UIView.animate(withDuration: 0.25) { cell.tintColor = color }
+            }
+            #endif
         }
         
         return dataSource
@@ -565,7 +579,11 @@ private extension MyAppsViewController
         let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<InstalledApp, UIImage>(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext)
         dataSource.cellIdentifierHandler = { _ in "AppCell" }
         dataSource.cellConfigurationHandler = { (cell, installedApp, indexPath) in
+            #if os(iOS)
+            let tintColor = installedApp.storeApp?.tintColor ?? IconColorCache.shared.cachedColor(for: installedApp.bundleIdentifier) ?? .altPrimary
+            #else
             let tintColor = installedApp.storeApp?.tintColor ?? .altPrimary
+            #endif
             
             let cell = cell as! InstalledAppCollectionViewCell
             cell.layoutMargins.left = self.view.layoutMargins.left
